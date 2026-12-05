@@ -1,7 +1,7 @@
 import express from "express";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { config } from "./config.js";
 import { metricsRouter } from "./routes/metrics.js";
 import { dataChain } from "./routes/data.js";
@@ -94,11 +94,11 @@ export function createApp({ agentAuth, facilitator, db, registration } = {}) {
   return app;
 }
 
-const isMain = process.argv[1] && import.meta.url === new URL(`file:///${process.argv[1].replace(/\\/g, "/")}`).href;
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMain) {
   const app = createApp();
-  app.listen(config.port, () => {
+  app.listen(config.port, "0.0.0.0", () => {
     console.log(`VerifiedData listening on http://localhost:${config.port}`);
     console.log(`Analytics upstream: ${config.analyticsApiBase}`);
   });
