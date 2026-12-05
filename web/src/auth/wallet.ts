@@ -1,5 +1,6 @@
 import { getAddress } from "viem";
 import { endpoints } from "../api/client";
+import { ACTIVE_CELO_NETWORK, CELO_NETWORKS, type CeloNetwork } from "../networks";
 
 /**
  * SIWE wallet sign-in. The session lives in the backend's HttpOnly cookie —
@@ -21,12 +22,14 @@ declare global {
   }
 }
 
-export const CELO_SEPOLIA_CHAIN_ID = 11142220;
+// Sepolia constants kept for callers/tests that reference them explicitly;
+// the ACTIVE network (testnet|mainnet) is selected via VITE_CELO_NETWORK.
+export const CELO_SEPOLIA_CHAIN_ID = CELO_NETWORKS.testnet.chainId;
 // Celo Sepolia = 11142220 = 0xaa044c. (0xaa36a7 is ETHEREUM Sepolia
 // 11155111 — using it made MetaMask report the wrong active chain to
 // eth_signTypedData_v4 while displaying a network named "Celo Sepolia".)
-export const CELO_SEPOLIA_CHAIN_HEX = "0xaa044c";
-export const CELO_SEPOLIA_RPC = "https://forno.celo-sepolia.celo-testnet.org";
+export const CELO_SEPOLIA_CHAIN_HEX = CELO_NETWORKS.testnet.chainHex;
+export const CELO_SEPOLIA_RPC = CELO_NETWORKS.testnet.rpc;
 
 export function getProvider(): Eip1193Provider | null {
   return window.ethereum ?? null;
@@ -61,14 +64,14 @@ export async function connectWallet(): Promise<string> {
   return accounts[0];
 }
 
-/** Switch (or add) the injected wallet to Celo Sepolia. */
-export async function ensureCeloSepolia(): Promise<void> {
+/** Switch (or add) the injected wallet to the given Celo network. */
+export async function ensureCeloChain(network: CeloNetwork): Promise<void> {
   const provider = getProvider();
   if (!provider) return;
   try {
     await provider.request({
       method: "wallet_switchEthereumChain",
-      params: [{ chainId: CELO_SEPOLIA_CHAIN_HEX }],
+      params: [{ chainId: network.chainHex }],
     });
   } catch (err) {
     const code = (err as { code?: number })?.code;
@@ -77,11 +80,11 @@ export async function ensureCeloSepolia(): Promise<void> {
         method: "wallet_addEthereumChain",
         params: [
           {
-            chainId: CELO_SEPOLIA_CHAIN_HEX,
-            chainName: "Celo Sepolia",
+            chainId: network.chainHex,
+            chainName: network.label,
             nativeCurrency: { name: "CELO", symbol: "CELO", decimals: 18 },
-            rpcUrls: [CELO_SEPOLIA_RPC],
-            blockExplorerUrls: ["https://sepolia.celoscan.io"],
+            rpcUrls: [network.rpc],
+            blockExplorerUrls: [network.explorer],
           },
         ],
       });
@@ -93,11 +96,21 @@ export async function ensureCeloSepolia(): Promise<void> {
   // (dismissed prompts, provider quirks, a different injected wallet). Verify
   // the active chain before letting payment signing proceed.
   const chainId = await getChainId();
-  if (chainId !== null && chainId !== CELO_SEPOLIA_CHAIN_ID) {
+  if (chainId !== null && chainId !== network.chainId) {
     throw new Error(
-      `Wallet is on chain ${chainId}; could not switch to Celo Sepolia (${CELO_SEPOLIA_CHAIN_ID})`
+      `Wallet is on chain ${chainId}; could not switch to ${network.label} (${network.chainId})`
     );
   }
+}
+
+/** Switch (or add) the injected wallet to the build-selected network. */
+export async function ensureActiveCeloNetwork(): Promise<void> {
+  return ensureCeloChain(ACTIVE_CELO_NETWORK);
+}
+
+/** Switch (or add) the injected wallet to Celo Sepolia. */
+export async function ensureCeloSepolia(): Promise<void> {
+  return ensureCeloChain(CELO_NETWORKS.testnet);
 }
 
 export async function personalSign(message: string, address: string): Promise<string> {
@@ -140,14 +153,25 @@ export async function signTypedDataV4(
 ): Promise<`0x${string}`> {
   const provider = getProvider();
   if (!provider) throw new Error("No wallet detected");
-  // The x402 EIP-712 domain carries chainId 11142220; wallets reject signing
-  // when their ACTIVE chain differs. Re-read eth_chainId immediately before
-  // signing so a chain change (or an unverified earlier switch) produces a
-  // clear error here instead of an opaque wallet -32603.
+  // The x402 EIP-712 domain carries the settlement chainId (Sepolia
+  // 11142220 or mainnet 42220 depending on the server's X402_NETWORK);
+  // wallets reject signing when their ACTIVE chain differs. Guard against
+  // the payload's own domain.chainId — falling back to the build-selected
+  // network — re-read immediately before signing so a chain change (or an
+  // unverified earlier switch) produces a clear error here instead of an
+  // opaque wallet -32603.
+  const domainChainId = Number(typedData.domain?.chainId);
+  const expectedChainId =
+    Number.isSafeInteger(domainChainId) && domainChainId > 0
+      ? domainChainId
+      : ACTIVE_CELO_NETWORK.chainId;
+  const expectedLabel =
+    Object.values(CELO_NETWORKS).find((n) => n.chainId === expectedChainId)?.label ??
+    ACTIVE_CELO_NETWORK.label;
   const chainId = await getChainId();
-  if (chainId !== null && chainId !== CELO_SEPOLIA_CHAIN_ID) {
+  if (chainId !== null && chainId !== expectedChainId) {
     throw new Error(
-      `Wallet is on chain ${chainId} — payments require Celo Sepolia (${CELO_SEPOLIA_CHAIN_ID})`
+      `Wallet is on chain ${chainId} — payments require ${expectedLabel} (${expectedChainId})`
     );
   }
   // The x402 SDK puts BigInt values (uint256 fields like value/validAfter/

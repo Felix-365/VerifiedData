@@ -9,6 +9,7 @@ import Marketplace from "./pages/Marketplace";
 import Metric from "./pages/Metric";
 import Payments, { PaymentDetail } from "./pages/Payments";
 import Usage from "./pages/Usage";
+import AgentIdentity from "./pages/AgentIdentity";
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { status } = useAuth();
@@ -21,6 +22,9 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      {/* Public operator page: ERC-8004 registration is gated by the Loops
+          agent wallet itself, not by a customer SIWE session. */}
+      <Route path="/agent-identity" element={<AgentIdentity />} />
       <Route
         element={
           <RequireAuth>

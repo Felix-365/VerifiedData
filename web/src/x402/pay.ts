@@ -4,7 +4,9 @@ import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from "@x402/
 import { signTypedDataV4, describeWalletError } from "../auth/wallet";
 
 /**
- * Browser-side x402 payment flow (Celo Sepolia, exact scheme / EIP-3009).
+ * Browser-side x402 payment flow (Celo Sepolia or Celo mainnet, exact
+ * scheme / EIP-3009). The network and asset come from the server's 402
+ * requirements — this module is network-agnostic.
  *
  * The payer is the customer's connected wallet — NOT the SIWE session and
  * NOT the Self agent. Signing happens only after explicit user approval.

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { endpoints, type CatalogueMetric } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
-import { ensureCeloSepolia, getProvider } from "../auth/wallet";
+import { ensureActiveCeloNetwork, getProvider } from "../auth/wallet";
+import { ACTIVE_CELO_NETWORK, explorerTxUrl, networkLabel } from "../networks";
 import {
   importEd25519KeyFile,
   importEvmAgentKey,
@@ -27,8 +28,6 @@ type Phase =
   | { kind: "paying"; info: PaymentRequiredInfo }
   | { kind: "paid-data"; body: unknown; settlement: SettlementInfo | null; durationMs: number }
   | { kind: "error"; message: string };
-
-const CELO_EXPLORER = "https://sepolia.celoscan.io";
 
 export default function Metric() {
   const { queryId } = useParams();
@@ -124,9 +123,9 @@ export default function Metric() {
       return;
     }
     setPhase({ kind: "paying", info: phase.info });
-    let stage = "switching to Celo Sepolia";
+    let stage = `switching to ${ACTIVE_CELO_NETWORK.label}`;
     try {
-      await ensureCeloSepolia();
+      await ensureActiveCeloNetwork();
       stage = "wallet signature";
       // Explicit approval happens here: the wallet shows the EIP-3009
       // transferWithAuthorization signature request.
@@ -329,7 +328,8 @@ function PaymentCard({
           {paying ? "Awaiting wallet signature…" : "Approve & pay with wallet"}
         </button>
         <span className="muted small">
-          Your wallet will ask you to sign an EIP-3009 authorization on Celo Sepolia.
+          Your wallet will ask you to sign an EIP-3009 authorization on{" "}
+          {networkLabel(req.network)}.
           Nothing is signed automatically.
         </span>
       </div>
@@ -346,20 +346,27 @@ function ResultCard({
   body: unknown;
   settlement?: SettlementInfo | null;
 }) {
+  const txUrl = settlement?.transaction
+    ? explorerTxUrl(settlement.network, settlement.transaction)
+    : null;
   return (
     <Card title={title}>
       {settlement?.transaction && (
         <p className="small">
           Transaction:{" "}
-          <a
-            className="mono tx-link"
-            href={`${CELO_EXPLORER}/tx/${settlement.transaction}`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            {settlement.transaction}
-          </a>{" "}
-          {settlement.network === "eip155:11142220" && <span className="muted">(Celo Sepolia)</span>}
+          {txUrl ? (
+            <a
+              className="mono tx-link"
+              href={txUrl}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {settlement.transaction}
+            </a>
+          ) : (
+            <span className="mono">{settlement.transaction}</span>
+          )}{" "}
+          <span className="muted">({networkLabel(settlement.network)})</span>
         </p>
       )}
       <pre className="data-preview">{JSON.stringify(body, null, 2)}</pre>

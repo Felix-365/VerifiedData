@@ -1,4 +1,5 @@
 import { Router } from "express";
+import { config } from "../config.js";
 import { METRICS, PRICING, UNMAPPED_PREMIUM } from "../metrics.config.js";
 import { priceUsd, priceBaseUnits } from "../pricing.js";
 
@@ -29,7 +30,7 @@ catalogueRouter.get("/", (_req, res) => {
     pricing: {
       creditUsd: PRICING.creditUsd,
       markup: PRICING.markup,
-      note: "USDC on Celo Sepolia; mock rate for the hackathon prototype.",
+      note: `USDC on ${config.x402NetworkLabel}; mock rate for the hackathon prototype.`,
     },
     unmappedPremium: UNMAPPED_PREMIUM,
     metrics,

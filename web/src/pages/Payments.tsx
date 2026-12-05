@@ -2,9 +2,9 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { endpoints, ApiError, type Payment } from "../api/client";
 import { Card, Spinner, ErrorBox, EmptyState, StatusBadge, shortAddr, fmtDate, fmtUsdc } from "../components/ui";
+import { explorerTxUrl, networkLabel } from "../networks";
 
 const PAGE = 20;
-const CELO_EXPLORER = "https://sepolia.celoscan.io";
 
 export default function Payments() {
   const [rows, setRows] = useState<Payment[] | null>(null);
@@ -86,7 +86,7 @@ export function PaymentDetail() {
   if (error) return <ErrorBox message={error} />;
   if (!payment) return <Spinner />;
 
-  const sepolia = payment.network === "eip155:11142220";
+  const txUrl = payment.txHash ? explorerTxUrl(payment.network, payment.txHash) : null;
 
   return (
     <div>
@@ -99,12 +99,12 @@ export function PaymentDetail() {
           <dt>Amount</dt><dd>{fmtUsdc(payment.amountUnits)} {payment.assetAddress && <span className="muted small mono">({shortAddr(payment.assetAddress, 8)})</span>}</dd>
           <dt>Payer</dt><dd className="mono">{payment.payerAddress ?? "—"}</dd>
           <dt>Agent</dt><dd className="mono">{payment.selfAgentId != null ? `#${payment.selfAgentId}` : "—"} {payment.agentAddress ? shortAddr(payment.agentAddress) : ""}</dd>
-          <dt>Network</dt><dd className="mono">{payment.network ?? "—"}</dd>
+          <dt>Network</dt><dd className="mono">{payment.network ?? "—"} <span className="muted small">({networkLabel(payment.network)})</span></dd>
           <dt>Transaction</dt>
           <dd>
             {payment.txHash ? (
-              sepolia ? (
-                <a className="mono tx-link" href={`${CELO_EXPLORER}/tx/${payment.txHash}`} target="_blank" rel="noreferrer">
+              txUrl ? (
+                <a className="mono tx-link" href={txUrl} target="_blank" rel="noreferrer">
                   {payment.txHash}
                 </a>
               ) : (

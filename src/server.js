@@ -13,6 +13,7 @@ import { createAccountRouter } from "./routes/account.js";
 import { catalogueRouter } from "./routes/catalogue.js";
 import { createSelfRegistrationProvider } from "./registration.js";
 import { createDb } from "./db/index.js";
+import { agentMetadata } from "./agentIdentity.js";
 
 // Dependency-injection seams: tests pass their own auth middleware and/or a
 // fake facilitator so no real Self registry, passport, key or settlement is
@@ -36,6 +37,15 @@ export function createApp({ agentAuth, facilitator, db, registration } = {}) {
 
   app.get("/health", (_req, res) => {
     res.json({ ok: true, service: "verifieddata" });
+  });
+
+  // ERC-8004 registration metadata (public — it is the agentURI registered
+  // on-chain). Service endpoints are derived from the request host so they
+  // always match the deployment that served the file.
+  app.get("/agent.json", (req, res) => {
+    const proto = req.get("x-forwarded-proto") || req.protocol;
+    const origin = `${proto}://${req.get("host")}`;
+    res.type("application/json").send(`${JSON.stringify(agentMetadata(origin), null, 2)}\n`);
   });
 
   // Customer wallet auth (SIWE). Separate from Self agent auth and x402 payer.

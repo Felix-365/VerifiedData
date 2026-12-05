@@ -16,6 +16,7 @@ import {
   type LoadedAgentKey,
 } from "../agent/signer";
 import { useAgentKey } from "../agent/useAgentKey";
+import { ACTIVE_CELO_NETWORK } from "../networks";
 
 const POLL_MS = 5000;
 // Self documents key export as available for roughly 30 minutes after a
@@ -242,7 +243,7 @@ export default function Agent() {
         <Card title="Register your agent">
           <EmptyState
             title="No Self Agent registered"
-            hint="One customer → one agent. Registration links your wallet to a Self Agent ID on Celo Sepolia."
+            hint={`One customer → one agent. Registration links your wallet to a Self Agent ID on ${ACTIVE_CELO_NETWORK.label}.`}
           >
             <div style={{ marginBottom: 14 }}>
               <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6 }}>

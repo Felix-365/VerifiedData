@@ -2,11 +2,11 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import { endpoints, ApiError, type Customer } from "../api/client";
 import {
   connectWallet,
-  ensureCeloSepolia,
+  ensureActiveCeloNetwork,
   siweLogin,
   getProvider,
-  CELO_SEPOLIA_CHAIN_ID,
 } from "./wallet";
+import { ACTIVE_CELO_NETWORK } from "../networks";
 
 export interface SiweConfig {
   domain: string;
@@ -22,7 +22,7 @@ export function getSiweConfig(): SiweConfig {
   return {
     domain: import.meta.env.VITE_SIWE_DOMAIN ?? window.location.host,
     uri: import.meta.env.VITE_SIWE_URI ?? window.location.origin,
-    chainId: CELO_SEPOLIA_CHAIN_ID,
+    chainId: ACTIVE_CELO_NETWORK.chainId,
   };
 }
 
@@ -69,7 +69,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setError(null);
     try {
       const address = await connectWallet();
-      await ensureCeloSepolia();
+      await ensureActiveCeloNetwork();
       const customer = await siweLogin(address, getSiweConfig());
       setWalletAddress(address);
       setCustomer(customer);

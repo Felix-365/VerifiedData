@@ -10,7 +10,11 @@ import { getMetricById } from "./metrics.config.js";
 import { priceAssetAmount, priceUsd } from "./pricing.js";
 
 /**
- * x402 payment gate for premium metrics (Celo Sepolia, mock stage).
+ * x402 payment gate for premium metrics (Celo Sepolia or Celo mainnet).
+ *
+ * Facilitator auth: the official Celo x402 docs authenticate with the
+ * `X-API-Key` header; we also send `Authorization: Bearer` for
+ * compatibility with facilitator deployments that expect it.
  *
  * Order on the paid route:
  *   SelfAgentVerifier.auth() -> metricGuard (404/availability) -> paymentGate
@@ -34,9 +38,18 @@ export function createPaymentGate({ facilitator } = {}) {
       new HTTPFacilitatorClient({
         url: config.facilitatorUrl,
         createAuthHeaders: async () => ({
-          verify: { Authorization: `Bearer ${config.facilitatorApiKey}` },
-          settle: { Authorization: `Bearer ${config.facilitatorApiKey}` },
-          supported: { Authorization: `Bearer ${config.facilitatorApiKey}` },
+          verify: {
+            Authorization: `Bearer ${config.facilitatorApiKey}`,
+            "X-API-Key": config.facilitatorApiKey,
+          },
+          settle: {
+            Authorization: `Bearer ${config.facilitatorApiKey}`,
+            "X-API-Key": config.facilitatorApiKey,
+          },
+          supported: {
+            Authorization: `Bearer ${config.facilitatorApiKey}`,
+            "X-API-Key": config.facilitatorApiKey,
+          },
         }),
       });
 
@@ -77,7 +90,7 @@ export function createPaymentGate({ facilitator } = {}) {
               queryId: id,
               metric: metric?.name ?? null,
               priceUsd: metric ? priceUsd(metric.credits) : null,
-              note: "Pay the quoted USDC amount on Celo Sepolia (eip155:11142220).",
+              note: `Pay the quoted USDC amount on ${config.x402NetworkLabel} (${config.x402Network}).`,
             },
           };
         },

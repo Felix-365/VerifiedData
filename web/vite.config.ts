@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 // All API calls are same-origin: in dev the Vite proxy forwards to the
 // Express backend so the HttpOnly SIWE cookie works without CORS.
 const apiTarget = process.env.VD_API_TARGET || "http://localhost:4100";
-const proxied = ["/auth", "/agents", "/payments", "/usage", "/v1", "/catalogue", "/health"];
+const proxied = ["/auth", "/agents", "/payments", "/usage", "/v1", "/catalogue", "/health", "/agent.json"];
 
 export default defineConfig({
   // SPA is served under /app so page routes never collide with the

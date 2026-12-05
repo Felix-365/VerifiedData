@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { endpoints, type Catalogue, type CatalogueMetric } from "../api/client";
 import { Card, Badge, Spinner, ErrorBox, EmptyState } from "../components/ui";
+import { ACTIVE_CELO_NETWORK } from "../networks";
 
 // Temporarily hidden from the customer-facing catalogue while upstream data is
 // unavailable. Definitions remain in the backend catalogue for easy restore.
@@ -51,7 +52,7 @@ export default function Marketplace() {
         <Card>
           <div className="stat-label">Pricing</div>
           <div className="small muted">
-            {catalogue.pricing.creditUsd} USD/credit · USDC on Celo Sepolia
+            {catalogue.pricing.creditUsd} USD/credit · USDC on {ACTIVE_CELO_NETWORK.label}
           </div>
         </Card>
       </div>

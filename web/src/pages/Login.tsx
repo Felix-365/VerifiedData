@@ -1,6 +1,7 @@
 import { Navigate } from "react-router-dom";
 import { useAuth } from "../auth/AuthContext";
 import { Card, ErrorBox } from "../components/ui";
+import { ACTIVE_CELO_NETWORK } from "../networks";
 
 export default function Login() {
   const { connect, status, error, walletAddress } = useAuth();
@@ -27,7 +28,7 @@ export default function Login() {
           </button>
         </div>
         <p className="muted small" style={{ textAlign: "center", marginTop: 16 }}>
-          Celo Sepolia · chain 11142220 · no passwords, no seed phrases stored
+          {ACTIVE_CELO_NETWORK.label} · chain {ACTIVE_CELO_NETWORK.chainId} · no passwords, no seed phrases stored
         </p>
       </Card>
     </div>

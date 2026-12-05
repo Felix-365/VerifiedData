@@ -54,19 +54,44 @@ try {
   throw new Error("SELF_AGENT_API_BASE must be a valid http(s) URL");
 }
 
-// --- x402 payments (Celo Sepolia only for this stage) ---
-// Stage 4 is hard-locked to testnet: any other network id is a config error,
-// so a stray mainnet value can never silently take payments on mainnet.
-const X402_SEPOLIA_NETWORK = "eip155:11142220";
-const x402Network = process.env.X402_NETWORK || X402_SEPOLIA_NETWORK;
-if (x402Network !== X402_SEPOLIA_NETWORK) {
-  throw new Error(`X402_NETWORK must be ${X402_SEPOLIA_NETWORK} (Celo Sepolia) for this stage`);
-}
+// --- x402 payments (Celo Sepolia testnet or Celo mainnet) ---
+// Only these two networks are supported. Each has exactly one canonical USDC
+// settlement asset (6 decimals, EIP-3009); X402_ASSET must match the selected
+// network's asset or config load fails, so a stray value can never silently
+// price or settle payments against the wrong token.
+const X402_NETWORKS = {
+  "eip155:11142220": {
+    label: "Celo Sepolia",
+    chainId: 11142220,
+    usdc: "0x01C5C0122039549AD1493B8220cABEdD739BC44E",
+  },
+  "eip155:42220": {
+    label: "Celo mainnet",
+    chainId: 42220,
+    usdc: "0xcebA9300f2b948710d2653dD7B07f33A8B32118C",
+  },
+};
 
-const x402Asset = process.env.X402_ASSET || "0x01C5C0122039549AD1493B8220cABEdD739BC44E";
-if (!/^0x[0-9a-fA-F]{40}$/.test(x402Asset)) {
+const x402Network = process.env.X402_NETWORK || "eip155:11142220";
+const x402NetworkInfo = X402_NETWORKS[x402Network];
+if (!x402NetworkInfo) {
+  throw new Error(`X402_NETWORK must be one of: ${Object.keys(X402_NETWORKS).join(", ")}`);
+}
+const x402NetworkLabel = x402NetworkInfo.label;
+const x402ChainId = x402NetworkInfo.chainId;
+
+// X402_ASSET is optional; when provided it must equal the network's canonical
+// USDC (case-insensitive). The stored value is always the canonical address.
+const x402AssetEnv = process.env.X402_ASSET || "";
+if (x402AssetEnv && !/^0x[0-9a-fA-F]{40}$/.test(x402AssetEnv)) {
   throw new Error("X402_ASSET must be a 0x-prefixed 20-byte address");
 }
+if (x402AssetEnv && x402AssetEnv.toLowerCase() !== x402NetworkInfo.usdc.toLowerCase()) {
+  throw new Error(
+    `X402_ASSET must be the ${x402NetworkLabel} USDC ${x402NetworkInfo.usdc} for ${x402Network}`
+  );
+}
+const x402Asset = x402NetworkInfo.usdc;
 
 const x402PayTo = process.env.X402_PAY_TO || "";
 if (x402PayTo && !/^0x[0-9a-fA-F]{40}$/.test(x402PayTo)) {
@@ -109,10 +134,11 @@ if (databaseUrl) {
 
 // --- Wallet (SIWE) authentication ---
 // EIP-4361 domain/URI the frontend signs against, and the chain the session
-// is bound to. Defaults target Celo Sepolia for development; never auto-mainnet.
+// is bound to. The chain follows the selected x402 network by default
+// (Sepolia -> 11142220, mainnet -> 42220); SIWE_CHAIN_ID overrides it.
 const siweDomain = process.env.SIWE_DOMAIN || "localhost:4100";
 const siweUri = process.env.SIWE_URI || "http://localhost:4100";
-const siweChainId = Number(process.env.SIWE_CHAIN_ID || 11142220);
+const siweChainId = Number(process.env.SIWE_CHAIN_ID || x402ChainId);
 if (!Number.isInteger(siweChainId) || siweChainId <= 0) {
   throw new Error("SIWE_CHAIN_ID must be a positive integer");
 }
@@ -152,6 +178,8 @@ export const config = {
   selfAgentRateLimitPerMinute,
   selfAgentApiBase,
   x402Network,
+  x402NetworkLabel,
+  x402ChainId,
   x402Asset,
   x402PayTo,
   facilitatorUrl,
