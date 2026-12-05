@@ -35,6 +35,12 @@ test("GET /agent.json serves ERC-8004 registration-v1 metadata", async () => {
   assert.ok(Array.isArray(doc.services) && doc.services.length >= 1);
   // Service endpoints derive from the request host.
   assert.ok(doc.services.every((s) => s.endpoint.startsWith(baseUrl)));
+  // VerifiedData's public repository is linked.
+  assert.ok(
+    doc.external_links?.some(
+      (l) => l.url === "https://github.com/Felix-365/VerifiedData"
+    )
+  );
   // Agent ID not yet registered -> no registrations entry (publish-first flow).
   assert.equal(doc.registrations, undefined);
 });

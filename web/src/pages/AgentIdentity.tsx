@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Badge, Card, ErrorBox, Spinner, shortAddr } from "../components/ui";
+import { ATTRIBUTION_CODES } from "../attribution";
 import {
   CELO_MAINNET_CHAIN_ID,
   CELO_MAINNET_EXPLORER,
   ERC8004_REGISTRY,
   LOOPS_AGENT_WALLET,
-  LOOPS_ATTRIBUTION_TAG,
   agentUriForOrigin,
   isLoopsAgentWallet,
   prepareRegistration,
@@ -75,7 +75,8 @@ export default function AgentIdentity() {
       <p className="muted">
         Registers <strong>VerifiedData</strong> as an ERC-8004 agent on Celo mainnet
         (chain {CELO_MAINNET_CHAIN_ID}). This is a real mainnet transaction sent from
-        the Loops-enrolled agent wallet and tagged <span className="mono">{LOOPS_ATTRIBUTION_TAG}</span>.
+        the Loops-enrolled agent wallet and tagged{" "}
+        <span className="mono">{ATTRIBUTION_CODES.join(", ")}</span>.
       </p>
 
       {error && <ErrorBox message={error} />}
@@ -111,7 +112,7 @@ export default function AgentIdentity() {
             {metaName && <span className="muted"> — “{metaName}”</span>}
           </dd>
           <dt className="muted">Attribution</dt>
-          <dd className="mono" style={{ margin: 0 }}>{LOOPS_ATTRIBUTION_TAG}</dd>
+          <dd className="mono" style={{ margin: 0 }}>{ATTRIBUTION_CODES.join(", ")}</dd>
         </dl>
         <p className="muted small" style={{ marginBottom: 0 }}>
           Your wallet will ask you to approve one <code>register(agentURI)</code> call.
@@ -155,7 +156,7 @@ export default function AgentIdentity() {
             </dd>
             <dt className="muted">Attribution</dt>
             <dd style={{ margin: 0 }}>
-              {result.attributionCodes?.includes(LOOPS_ATTRIBUTION_TAG) ? (
+              {ATTRIBUTION_CODES.every((c) => result.attributionCodes?.includes(c)) ? (
                 <Badge tone="ok">tag verified on-chain</Badge>
               ) : (
                 <Badge tone="warn">tag check inconclusive — verify on explorer</Badge>
@@ -163,9 +164,9 @@ export default function AgentIdentity() {
             </dd>
           </dl>
           <p className="muted small" style={{ marginBottom: 0 }}>
-            Next: set <code>ERC8004_AGENT_ID</code> in <code>src/agentIdentity.js</code> to{" "}
-            <strong>{result.agentId}</strong> so <code>/agent.json</code> publishes the
-            registrations entry, then redeploy.
+            Next: set <code>ERC8004_AGENT_ID={result.agentId}</code> in the backend
+            environment so <code>/agent.json</code> publishes the registrations entry,
+            then restart/redeploy.
           </p>
         </Card>
       )}

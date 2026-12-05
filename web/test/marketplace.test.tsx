@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import Marketplace from "../src/pages/Marketplace";
+import { ACTIVE_CELO_NETWORK } from "../src/networks";
 import type { Catalogue } from "../src/api/client";
 
 const mocks = vi.hoisted(() => ({
@@ -76,7 +77,9 @@ describe("Marketplace customer-facing catalogue", () => {
     );
 
     expect(
-      await screen.findByText("0.01625 USD/credit · USDC on Celo Sepolia")
+      await screen.findByText(
+        `0.01625 USD/credit · USDC on ${ACTIVE_CELO_NETWORK.label}`
+      )
     ).toBeTruthy();
     expect(document.body.textContent).not.toContain("markup");
     expect(document.body.textContent).not.toContain("1.3×");

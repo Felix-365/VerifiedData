@@ -9,11 +9,15 @@ export const ERC8004_IDENTITY_REGISTRY =
   "0x8004A169FB4a3325136EB29fA0ceB6D2e539a432";
 export const ERC8004_CHAIN_ID = 42220;
 
-// Set after the register() transaction is mined and the returned agentId is
-// known. While null the file is served WITHOUT `registrations`, matching the
-// ERC-8004 publish-then-register-then-update flow. NEVER reuse tokenId 9770 —
-// that identity belongs to CeloJudge, a different project.
-export const ERC8004_AGENT_ID = null;
+// Set ERC8004_AGENT_ID in the environment after the register() transaction
+// is mined and the returned agentId is known — no code change or rebuild
+// needed. While unset the file is served WITHOUT `registrations`, matching
+// the ERC-8004 publish-then-register-then-update flow. NEVER reuse agentId
+// 9770 — that identity belongs to CeloJudge, a different project.
+const envAgentId = process.env.ERC8004_AGENT_ID;
+const parsedAgentId = envAgentId && /^\d+$/.test(envAgentId.trim()) ? Number(envAgentId.trim()) : null;
+export const ERC8004_AGENT_ID =
+  parsedAgentId != null && Number.isSafeInteger(parsedAgentId) ? parsedAgentId : null;
 
 /**
  * Build the ERC-8004 registration-v1 document. `origin` is the public
@@ -34,6 +38,9 @@ export function agentMetadata(origin) {
     x402Support: true,
     active: true,
     supportedTrust: ["reputation"],
+    external_links: [
+      { platform: "github", url: "https://github.com/Felix-365/VerifiedData" },
+    ],
   };
   if (ERC8004_AGENT_ID != null) {
     meta.registrations = [

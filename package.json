@@ -7,18 +7,21 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
+    "dev:all": "concurrently -k -n backend,web,analytics -c blue,green,magenta \"npm run dev\" \"npm --prefix web run dev\" \"npm --prefix ../Celo_Analytics-main/backend run dev\"",
     "test": "node --test",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:smoke": "node scripts/db-smoke.mjs"
   },
   "dependencies": {
+    "@celo/attribution-tags": "^0.7.0",
     "@noble/ed25519": "^3.2.0",
     "@noble/hashes": "^1.3.2",
     "@selfxyz/agent-sdk": "^0.3.1",
     "@x402/core": "^2.32.0",
     "@x402/evm": "^2.32.0",
     "@x402/express": "^2.32.0",
+    "@x402/extensions": "~2.32.0",
     "dotenv": "^16.4.5",
     "drizzle-orm": "^0.45.4",
     "express": "^4.21.0",
@@ -26,6 +29,7 @@
     "siwe": "^3.0.0"
   },
   "devDependencies": {
+    "concurrently": "^10.1.0",
     "drizzle-kit": "^0.31.11",
     "viem": "^2.58.4"
   }

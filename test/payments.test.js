@@ -5,12 +5,14 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
 import { _resetPayments } from "../src/paymentIdempotency.js";
+import { APP_ATTRIBUTION_CODE } from "../src/attribution.js";
 
 // Env must be set before importing config/server (config reads process.env once).
 process.env.PORT = "4102";
 process.env.ANALYTICS_TIMEOUT_MS = "400";
 process.env.SELF_AGENT_NETWORK = "testnet";
 process.env.X402_NETWORK = "eip155:11142220";
+process.env.X402_ASSET = "0x01C5C0122039549AD1493B8220cABEdD739BC44E";
 process.env.X402_PAY_TO = "0x937b751f8Cc5003674c17900d7fe47D41Bd314Fd";
 process.env.X402_USD_PER_USDC = "1";
 process.env.X402_ENABLED = "true";
@@ -212,6 +214,9 @@ test("premium metric without payment -> 402 with requirements", async () => {
   assert.equal(accept.amount, "211250");
   assert.equal(accept.asset.toLowerCase(), "0x01c5c0122039549ad1493b8220cabedd739bc44e");
   assert.equal(accept.payTo.toLowerCase(), "0x937b751f8cc5003674c17900d7fe47d41bd314fd");
+  // ERC-8021 builder-code extension advertises VerifiedData's app code.
+  const builderCode = pr.extensions?.["builder-code"];
+  assert.equal(builderCode?.info?.a, APP_ATTRIBUTION_CODE);
 });
 
 test("premium metric: signed payment -> settled -> data returned", async () => {

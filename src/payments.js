@@ -5,6 +5,8 @@ import {
   paymentMiddlewareFromHTTPServer,
 } from "@x402/express";
 import { ExactEvmScheme } from "@x402/evm/exact/server";
+import { builderCodeResourceServerExtension } from "@x402/extensions/builder-code";
+import { builderCodeDeclaration } from "./attribution.js";
 import { config } from "./config.js";
 import { getMetricById } from "./metrics.config.js";
 import { priceAssetAmount, priceUsd } from "./pricing.js";
@@ -53,10 +55,9 @@ export function createPaymentGate({ facilitator } = {}) {
         }),
       });
 
-    const resourceServer = new x402ResourceServer(fac).register(
-      config.x402Network,
-      new ExactEvmScheme()
-    );
+    const resourceServer = new x402ResourceServer(fac)
+      .register(config.x402Network, new ExactEvmScheme())
+      .registerExtension(builderCodeResourceServerExtension);
 
     const httpServer = new x402HTTPResourceServer(resourceServer, {
       "GET /v1/data/:queryId": {
@@ -80,6 +81,13 @@ export function createPaymentGate({ facilitator } = {}) {
         ],
         description: "VerifiedData premium Celo analytics metric",
         mimeType: "application/json",
+        // ERC-8021 builder-code extension: advertises VerifiedData's app
+        // code (`a`) in the 402 response. Clients that support the extension
+        // echo their service codes (`s`); facilitators that support
+        // builder-code append the Schema 2 suffix to settlement calldata.
+        extensions: {
+          "builder-code": builderCodeDeclaration(),
+        },
         unpaidResponseBody: (ctx) => {
           const id = Number(String(ctx.path || "").split("/").pop());
           const metric = getMetricById(id);

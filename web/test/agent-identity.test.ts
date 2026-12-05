@@ -14,12 +14,15 @@ import {
 import { celo } from "viem/chains";
 import { toDataSuffix } from "@celo/attribution-tags";
 import {
+  ATTRIBUTION_CODES,
+  VERIFIEDDATA_ATTRIBUTION_CODE,
+} from "../src/attribution";
+import {
   CELO_MAINNET_CHAIN_ID,
   CELO_MAINNET_CHAIN_HEX,
   ERC8004_REGISTRY,
   ERC8004_REGISTRY_ABI,
   LOOPS_AGENT_WALLET,
-  LOOPS_ATTRIBUTION_TAG,
   agentUriForOrigin,
   isLoopsAgentWallet,
   ensureCeloMainnet,
@@ -115,15 +118,14 @@ afterEach(() => {
 });
 
 describe("constants", () => {
-  it("pins Celo mainnet, the Identity Registry and the Loops tag", () => {
+  it("pins Celo mainnet, the Identity Registry and the agent wallet", () => {
     expect(CELO_MAINNET_CHAIN_ID).toBe(42220);
     expect(parseInt(CELO_MAINNET_CHAIN_HEX, 16)).toBe(42220);
     expect(ERC8004_REGISTRY).toBe("0x8004A169FB4a3325136EB29fA0ceB6D2e539a432");
     expect(LOOPS_AGENT_WALLET).toBe("0x937b751f8Cc5003674c17900d7fe47D41Bd314Fd");
-    expect(LOOPS_ATTRIBUTION_TAG).toBe("celo_788d5bdd9094");
-    // The official helper's suffix must equal the dataSuffix Loops issued.
-    expect(toDataSuffix(LOOPS_ATTRIBUTION_TAG)).toBe(
-      "0x63656c6f5f373838643562646439303934110080218021802180218021802180218021"
+    // VerifiedData's own repo-derived ERC-8021 code.
+    expect(toDataSuffix(VERIFIEDDATA_ATTRIBUTION_CODE)).toBe(
+      "0x63656c6f5f336130393630633131303766110080218021802180218021802180218021"
     );
   });
 });
@@ -254,7 +256,7 @@ describe("submitRegistration (attributed writeContract)", () => {
     };
   }
 
-  it("sends register(agentURI) with the Loops attribution suffix and parses the agentId", async () => {
+  it("sends register(agentURI) with the full attribution suffix and parses the agentId", async () => {
     const { rpc, walletClient, publicClient } = clientsFor(minedReceipt(AGENT_URI));
     const result = await submitRegistration({
       walletClient,
@@ -273,15 +275,37 @@ describe("submitRegistration (attributed writeContract)", () => {
     expect(getAddress(tx.to)).toBe(getAddress(ERC8004_REGISTRY));
     expect(getAddress(tx.from)).toBe(getAddress(LOOPS_AGENT_WALLET));
 
-    // Attribution: calldata must end with the official ERC-8021 suffix.
-    const suffix = toDataSuffix(LOOPS_ATTRIBUTION_TAG).slice(2).toLowerCase();
+    // Attribution: calldata must end with the official ERC-8021 suffix
+    // carrying VerifiedData's own repo-derived code — and nothing else.
+    const suffix = toDataSuffix(ATTRIBUTION_CODES).slice(2).toLowerCase();
     expect(tx.data.toLowerCase().endsWith(suffix)).toBe(true);
+    const hex = (s: string) => Buffer.from(s, "utf8").toString("hex");
+    expect(suffix).toContain(hex(VERIFIEDDATA_ATTRIBUTION_CODE));
+    expect(suffix).not.toContain(hex("celo_788d5bdd9094"));
 
     // The register(string) argument survives intact before the suffix.
     const body = `0x${tx.data.slice(2, -suffix.length)}` as Hex;
     const decoded = decodeFunctionData({ abi: ERC8004_REGISTRY_ABI, data: body });
     expect(decoded.functionName).toBe("register");
     expect(decoded.args[0]).toBe(AGENT_URI);
+  });
+
+  it("honours an explicit attributionTag override (single or multi-code)", async () => {
+    const { rpc, walletClient, publicClient } = clientsFor(minedReceipt(AGENT_URI));
+    await submitRegistration({
+      walletClient,
+      publicClient,
+      account: LOOPS_AGENT_WALLET as `0x${string}`,
+      agentUri: AGENT_URI,
+      attributionTag: ["celo_aaa111", "celo_bbb222"],
+      txOverrides: FEE_OVERRIDES,
+    });
+    const sent = rpc.calls.find((c) => c.method === "eth_sendTransaction");
+    const tx = (sent!.params as [{ data: Hex }])[0];
+    const suffix = toDataSuffix(["celo_aaa111", "celo_bbb222"]).slice(2).toLowerCase();
+    expect(tx.data.toLowerCase().endsWith(suffix)).toBe(true);
+    const vdHex = Buffer.from(VERIFIEDDATA_ATTRIBUTION_CODE, "utf8").toString("hex");
+    expect(tx.data.toLowerCase()).not.toContain(vdHex);
   });
 
   it("throws when the receipt carries no Registered event", async () => {

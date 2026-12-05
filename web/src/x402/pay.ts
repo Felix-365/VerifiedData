@@ -1,5 +1,12 @@
 import { x402Client, x402HTTPClient } from "@x402/core/client";
 import { registerExactEvmScheme } from "@x402/evm/exact/client";
+// Subpath import: the package root pulls in server-only extensions
+// (bazaar etc.) that are not browser-safe.
+import {
+  BuilderCodeClientExtension,
+  MAX_CLIENT_SERVICE_CODES,
+} from "@x402/extensions/builder-code";
+import { ATTRIBUTION_CODES } from "../attribution";
 import { decodePaymentRequiredHeader, decodePaymentResponseHeader } from "@x402/core/http";
 import { signTypedDataV4, describeWalletError } from "../auth/wallet";
 
@@ -88,6 +95,12 @@ export async function createPaymentSignature(
   };
   const client = new x402Client();
   registerExactEvmScheme(client, { signer });
+  // ERC-8021 builder-code: attach VerifiedData's service codes (`s`) to the
+  // payment payload. Facilitators that support the extension encode them
+  // into the settlement transaction's Schema 2 suffix; others ignore them.
+  client.registerExtension(
+    new BuilderCodeClientExtension([...ATTRIBUTION_CODES].slice(0, MAX_CLIENT_SERVICE_CODES))
+  );
   const http = new x402HTTPClient(client);
   const payload = await http.createPaymentPayload(paymentRequired as never);
   const encoded = http.encodePaymentSignatureHeader(payload);

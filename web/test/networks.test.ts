@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 import {
   CELO_NETWORKS,
-  ACTIVE_CELO_NETWORK,
   networkByX402,
   networkLabel,
   explorerTxUrl,
@@ -53,9 +52,12 @@ describe("CELO_NETWORKS", () => {
     expect(n.x402Network).toBe("eip155:42220");
   });
 
-  it("defaults the active network to testnet (Sepolia preserved)", () => {
-    expect(ACTIVE_CELO_NETWORK.key).toBe("testnet");
-    expect(ACTIVE_CELO_NETWORK.chainId).toBe(11142220);
+  it("defaults the active network to testnet when VITE_CELO_NETWORK is unset", async () => {
+    vi.stubEnv("VITE_CELO_NETWORK", "");
+    vi.resetModules();
+    const m = await import("../src/networks");
+    expect(m.ACTIVE_CELO_NETWORK.key).toBe("testnet");
+    expect(m.ACTIVE_CELO_NETWORK.chainId).toBe(11142220);
   });
 
   it("selects mainnet when VITE_CELO_NETWORK=mainnet", async () => {

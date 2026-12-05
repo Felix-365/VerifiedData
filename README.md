@@ -161,5 +161,5 @@ GET /v1/data/:queryId
 - [ ] 3 unmapped premium metrics need real Dune queries
 - [ ] ERC-8004 identity for VerifiedData itself (do NOT reuse tokenId 9770 — CeloJudge)
 - [ ] Agent card naming ("VerifiedData Test Agent") — linked-mode NFT is owned by the human wallet
-- [ ] Attribution tag `celo_788d5bdd9094` on any transactions
+- [ ] Attribution tag `celo_3a0960c1107f` (VerifiedData repo-derived) on any transactions
 - [ ] Mainnet migration (separate stage, security review + explicit approval)

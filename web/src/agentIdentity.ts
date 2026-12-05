@@ -10,6 +10,7 @@ import {
 } from "viem";
 import { celo } from "viem/chains";
 import { withAttribution, verifyTx } from "@celo/attribution-tags";
+import { ATTRIBUTION_CODES } from "./attribution";
 import { CELO_NETWORKS } from "./networks";
 import {
   connectWallet,
@@ -23,7 +24,8 @@ import {
  *
  * The registration transaction is sent from the Loops-enrolled agent wallet
  * (browser wallet signature only — no private key ever touches this code)
- * and carries the Loops ERC-8021 attribution tag via @celo/attribution-tags.
+ * and carries ERC-8021 attribution tags (VerifiedData repo code + Loops
+ * code) via @celo/attribution-tags — see ./attribution.ts.
  * Nothing here broadcasts until registerViaBrowserWallet() is invoked by an
  * explicit user action on the Agent Identity page.
  */
@@ -43,7 +45,6 @@ export const ERC8004_REGISTRY = "0x8004A169FB4a3325136EB29fA0ceB6D2e539a432";
 // the NFT to msg.sender and publishes it as the agent wallet, so ONLY this
 // address may send the transaction.
 export const LOOPS_AGENT_WALLET = "0x937b751f8Cc5003674c17900d7fe47D41Bd314Fd";
-export const LOOPS_ATTRIBUTION_TAG = "celo_788d5bdd9094";
 
 // Public path of the ERC-8004 registration document served by the backend
 // (proxied same-origin in dev, same-origin in prod).
@@ -187,7 +188,7 @@ export interface SubmitOptions {
   publicClient: PublicClient;
   account: `0x${string}`;
   agentUri: string;
-  attributionTag?: string;
+  attributionTag?: string | readonly string[];
   /** Optional gas/fee overrides forwarded to writeContract (tests, wallets
    *  that cannot estimate). Omit in the browser path — the wallet estimates. */
   txOverrides?: Record<string, unknown>;
@@ -203,7 +204,7 @@ export async function submitRegistration(opts: SubmitOptions): Promise<{
   agentId: number;
   blockNumber: bigint;
 }> {
-  const tag = opts.attributionTag ?? LOOPS_ATTRIBUTION_TAG;
+  const tag = opts.attributionTag ?? ATTRIBUTION_CODES;
   const taggedClient = opts.walletClient.extend(withAttribution(tag));
 
   const txHash = await taggedClient.writeContract({
