@@ -42,7 +42,7 @@ export function parseAttributionCodes(raw: string | null | undefined): string[] 
 // attribution code applied unless an officially issued code (e.g. a future
 // Loops-issued VerifiedData code) is configured here.
 export const EXTRA_ATTRIBUTION_CODES: readonly string[] = parseAttributionCodes(
-  (import.meta.env.VITE_ATTRIBUTION_CODES as string | undefined) ?? undefined
+  import.meta.env.VITE_ATTRIBUTION_CODES
 );
 
 /**

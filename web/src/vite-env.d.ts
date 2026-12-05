@@ -6,6 +6,8 @@ interface ImportMetaEnv {
   /** SIWE EIP-4361 overrides; default to the page origin. */
   readonly VITE_SIWE_DOMAIN?: string;
   readonly VITE_SIWE_URI?: string;
+  /** Comma-separated extra ERC-8021 attribution codes appended after the repo-derived code. */
+  readonly VITE_ATTRIBUTION_CODES?: string;
 }
 
 interface ImportMeta {
