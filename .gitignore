@@ -1,0 +1,16 @@
+node_modules/
+.env
+*.log
+npm-debug.log*
+coverage/
+.self/
+# Build output
+dist/
+*.tsbuildinfo
+# Database backups contain application data — never commit
+verifieddata_backup_*.sql
+# Customer agent key files must never be committed
+*agent*key*.json
+*-key.json
+.DS_Store
+Thumbs.db

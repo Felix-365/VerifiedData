@@ -1,0 +1,368 @@
+import { useEffect, useRef, useState } from "react";
+import { useParams, Link } from "react-router-dom";
+import { endpoints, type CatalogueMetric } from "../api/client";
+import { useAuth } from "../auth/AuthContext";
+import { ensureCeloSepolia, getProvider } from "../auth/wallet";
+import {
+  importEd25519KeyFile,
+  importEvmAgentKey,
+  signAgentRequest,
+} from "../agent/signer";
+import { useAgentKey } from "../agent/useAgentKey";
+import {
+  decodePaymentRequired,
+  decodeSettlement,
+  createPaymentSignature,
+  describePaymentFailure,
+  type PaymentRequiredInfo,
+  type SettlementInfo,
+} from "../x402/pay";
+import { Card, Badge, Spinner, ErrorBox, shortAddr, fmtUsdc } from "../components/ui";
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "free-data"; body: unknown; durationMs: number }
+  | { kind: "payment-required"; info: PaymentRequiredInfo }
+  | { kind: "paying"; info: PaymentRequiredInfo }
+  | { kind: "paid-data"; body: unknown; settlement: SettlementInfo | null; durationMs: number }
+  | { kind: "error"; message: string };
+
+const CELO_EXPLORER = "https://sepolia.celoscan.io";
+
+export default function Metric() {
+  const { queryId } = useParams();
+  const id = Number(queryId);
+  const { walletAddress, connect } = useAuth();
+
+  const [metric, setMetric] = useState<CatalogueMetric | null>(null);
+  const [catalogueError, setCatalogueError] = useState<string | null>(null);
+  const agentCreds = useAgentKey();
+  const agentKey = agentCreds.key;
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [evmKeyInput, setEvmKeyInput] = useState("");
+  const [rememberChoice, setRememberChoice] = useState(true);
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    endpoints
+      .catalogue()
+      .then(({ data }) => {
+        const m = data.metrics.find((x) => x.queryId === id);
+        if (!m) setCatalogueError(`Metric #${id} is not in the catalogue`);
+        else setMetric(m);
+      })
+      .catch((err) => setCatalogueError(err instanceof Error ? err.message : "catalogue unavailable"));
+  }, [id]);
+
+  const onKeyFile = async (file: File | undefined) => {
+    if (!file) return;
+    setKeyError(null);
+    try {
+      const key = await importEd25519KeyFile(file);
+      agentCreds.setEphemeral(key);
+      if (rememberChoice) await agentCreds.remember(key);
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "could not import key file");
+    }
+  };
+
+  const onEvmKey = async () => {
+    setKeyError(null);
+    try {
+      const key = await importEvmAgentKey(evmKeyInput);
+      setEvmKeyInput("");
+      agentCreds.setEphemeral(key);
+      if (rememberChoice) await agentCreds.remember(key);
+    } catch (err) {
+      setKeyError(err instanceof Error ? err.message : "invalid EVM agent key");
+    }
+  };
+
+  /** Signed GET /v1/data/:id. Returns {status, headers, body}. */
+  const signedFetch = async (paymentSignature?: string) => {
+    if (!agentKey) throw new Error("agent key required");
+    const path = `/v1/data/${id}`;
+    const headers = await signAgentRequest(agentKey, "GET", path);
+    if (paymentSignature) headers["payment-signature"] = paymentSignature;
+    const started = performance.now();
+    const res = await fetch(path, { headers });
+    const body = await res.json().catch(() => null);
+    return { status: res.status, headers: res.headers, body, durationMs: Math.round(performance.now() - started) };
+  };
+
+  const requestData = async () => {
+    setPhase({ kind: "loading" });
+    try {
+      const r = await signedFetch();
+      if (r.status === 402) {
+        const info = decodePaymentRequired(r.headers, r.body);
+        if (!info?.accepts?.length) {
+          setPhase({ kind: "error", message: "Server returned 402 without payment requirements" });
+          return;
+        }
+        setPhase({ kind: "payment-required", info });
+        return;
+      }
+      if (r.status === 200) {
+        setPhase({ kind: "free-data", body: r.body, durationMs: r.durationMs });
+        return;
+      }
+      const msg = (r.body as { error?: string })?.error ?? `request failed (${r.status})`;
+      setPhase({ kind: "error", message: msg });
+    } catch (err) {
+      setPhase({ kind: "error", message: err instanceof Error ? err.message : "request failed" });
+    }
+  };
+
+  const approveAndPay = async () => {
+    if (phase.kind !== "payment-required") return;
+    const provider = getProvider();
+    if (!provider || !walletAddress) {
+      setPhase({ kind: "error", message: "Connect your wallet to approve the payment" });
+      return;
+    }
+    setPhase({ kind: "paying", info: phase.info });
+    let stage = "switching to Celo Sepolia";
+    try {
+      await ensureCeloSepolia();
+      stage = "wallet signature";
+      // Explicit approval happens here: the wallet shows the EIP-3009
+      // transferWithAuthorization signature request.
+      const paymentSignature = await createPaymentSignature(walletAddress, phase.info);
+      stage = "payment submission";
+      const r = await signedFetch(paymentSignature);
+      const settlement = decodeSettlement(r.headers);
+      if (r.status === 200) {
+        setPhase({ kind: "paid-data", body: r.body, settlement, durationMs: r.durationMs });
+      } else {
+        const msg = settlement?.errorMessage ?? settlement?.errorReason ??
+          (r.body as { error?: string })?.error ?? `payment failed (${r.status})`;
+        setPhase({ kind: "error", message: msg });
+      }
+    } catch (err) {
+      // Never auto-retry: an ambiguous failure may have settled on-chain.
+      // describePaymentFailure preserves the real error (wallet rejections
+      // arrive as plain objects, not Error instances).
+      setPhase({ kind: "error", message: `Payment aborted: ${describePaymentFailure(err, stage).message}` });
+    }
+  };
+
+  if (catalogueError) return <ErrorBox message={catalogueError} />;
+  if (!metric) return <Spinner label="Loading metric…" />;
+
+  const premium = metric.tier === "premium";
+
+  return (
+    <div>
+      <div className="row spread" style={{ marginBottom: 16 }}>
+        <div>
+          <h1 style={{ fontSize: 22, margin: 0 }}>{metric.name}</h1>
+          <span className="mono muted small">queryId #{metric.queryId}</span>
+        </div>
+        <Badge tone={premium ? "premium" : "free"}>{metric.tier}</Badge>
+      </div>
+
+      <Card title="Agent credentials">
+        <p className="muted small" style={{ marginTop: 0 }}>
+          /v1/data requires a Self Agent signature. Keys are used in memory and,
+          only if you opt in, stored in this browser's local storage — never sent
+          to any server except as request signatures.
+        </p>
+        {agentKey ? (
+          <div>
+            <div className="row">
+              <Badge tone="ok">{agentKey.keyType}</Badge>
+              <span className="mono small">{agentKey.address}</span>
+              {agentCreds.persisted ? (
+                <Badge tone="neutral">saved on this device</Badge>
+              ) : (
+                <Badge tone="warn">this session only</Badge>
+              )}
+              <button
+                className="btn btn-ghost btn-sm"
+                onClick={() => void agentCreds.forget()}
+              >
+                Forget
+              </button>
+            </div>
+            {!agentCreds.persisted && (
+              <div className="row" style={{ marginTop: 8 }}>
+                <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+                  <input
+                    type="checkbox"
+                    checked={rememberChoice}
+                    onChange={(e) => setRememberChoice(e.target.checked)}
+                  />
+                  Remember this agent key on this device
+                </label>
+                <button
+                  className="btn btn-sm"
+                  onClick={() => void agentCreds.remember().catch((e) => setKeyError(String(e)))}
+                >
+                  Save
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <div>
+            {agentCreds.status === "loading" && (
+              <p className="muted small">Checking for saved agent credentials…</p>
+            )}
+            <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 10 }}>
+              <input
+                type="checkbox"
+                checked={rememberChoice}
+                onChange={(e) => setRememberChoice(e.target.checked)}
+              />
+              Remember imported agent keys on this device (stored only in this browser)
+            </label>
+            <div className="grid grid-2">
+              <div>
+                <input
+                  ref={fileRef}
+                  type="file"
+                  accept=".json,application/json"
+                  style={{ display: "none" }}
+                  onChange={(e) => void onKeyFile(e.target.files?.[0])}
+                />
+                <button className="btn" onClick={() => fileRef.current?.click()}>
+                  Import Ed25519 key file
+                </button>
+                <p className="muted small" style={{ marginTop: 6 }}>
+                  The <code>agent-ed25519-key.json</code> produced by registration.
+                </p>
+              </div>
+              <div>
+                <div className="row">
+                  <input
+                    className="input mono"
+                    style={{ flex: 1 }}
+                    placeholder="0x + 64 hex (EVM agent key)"
+                    value={evmKeyInput}
+                    onChange={(e) => setEvmKeyInput(e.target.value)}
+                    type="password"
+                  />
+                  <button className="btn btn-sm" onClick={() => void onEvmKey()}>Use</button>
+                </div>
+                <p className="muted small" style={{ marginTop: 6 }}>
+                  EVM-linked agent private key.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+        {agentCreds.error && <ErrorBox message={agentCreds.error} />}
+        {keyError && <ErrorBox message={keyError} />}
+      </Card>
+
+      <div className="row" style={{ marginBottom: 16 }}>
+        <button
+          className="btn btn-primary"
+          disabled={!agentKey || phase.kind === "loading" || phase.kind === "paying"}
+          onClick={() => void requestData()}
+        >
+          {phase.kind === "loading" ? "Requesting…" : premium ? "Request metric (may require payment)" : "Request free data"}
+        </button>
+        {!walletAddress && premium && (
+          <button className="btn" onClick={() => void connect()}>Connect wallet to pay</button>
+        )}
+      </div>
+
+      {phase.kind === "payment-required" && (
+        <PaymentCard info={phase.info} metric={metric} onApprove={() => void approveAndPay()} paying={false} />
+      )}
+      {phase.kind === "paying" && (
+        <PaymentCard info={phase.info} metric={metric} onApprove={() => {}} paying />
+      )}
+
+      {phase.kind === "free-data" && (
+        <ResultCard title={`Data · ${phase.durationMs}ms`} body={phase.body} />
+      )}
+      {phase.kind === "paid-data" && (
+        <ResultCard
+          title={`Paid data · ${phase.durationMs}ms`}
+          body={phase.body}
+          settlement={phase.settlement}
+        />
+      )}
+      {phase.kind === "error" && <ErrorBox message={phase.message} />}
+      {phase.kind === "loading" && <Spinner label="Contacting VerifiedData…" />}
+
+      <p className="muted small">
+        <Link to="/metrics">← Back to marketplace</Link>
+      </p>
+    </div>
+  );
+}
+
+function PaymentCard({
+  info,
+  metric,
+  onApprove,
+  paying,
+}: {
+  info: PaymentRequiredInfo;
+  metric: CatalogueMetric;
+  onApprove: () => void;
+  paying: boolean;
+}) {
+  const req = info.accepts?.[0];
+  return (
+    <div className="pay-req">
+      <h3 style={{ marginTop: 0 }}>Payment required — {metric.name}</h3>
+      {req ? (
+        <dl className="kv">
+          <dt>Amount</dt><dd>{fmtUsdc(Number(req.amount))} <span className="muted small">({req.amount} base units)</span></dd>
+          <dt>Asset</dt><dd className="mono small">{shortAddr(req.asset, 8)}</dd>
+          <dt>Network</dt><dd className="mono">{req.network}</dd>
+          <dt>Recipient</dt><dd className="mono">{req.payTo}</dd>
+          <dt>Scheme</dt><dd>{req.scheme}</dd>
+        </dl>
+      ) : (
+        <p className="muted">Waiting for payment requirements…</p>
+      )}
+      <div className="row" style={{ marginTop: 14 }}>
+        <button className="btn btn-primary" disabled={paying || !req} onClick={onApprove}>
+          {paying ? "Awaiting wallet signature…" : "Approve & pay with wallet"}
+        </button>
+        <span className="muted small">
+          Your wallet will ask you to sign an EIP-3009 authorization on Celo Sepolia.
+          Nothing is signed automatically.
+        </span>
+      </div>
+    </div>
+  );
+}
+
+function ResultCard({
+  title,
+  body,
+  settlement,
+}: {
+  title: string;
+  body: unknown;
+  settlement?: SettlementInfo | null;
+}) {
+  return (
+    <Card title={title}>
+      {settlement?.transaction && (
+        <p className="small">
+          Transaction:{" "}
+          <a
+            className="mono tx-link"
+            href={`${CELO_EXPLORER}/tx/${settlement.transaction}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {settlement.transaction}
+          </a>{" "}
+          {settlement.network === "eip155:11142220" && <span className="muted">(Celo Sepolia)</span>}
+        </p>
+      )}
+      <pre className="data-preview">{JSON.stringify(body, null, 2)}</pre>
+    </Card>
+  );
+}
