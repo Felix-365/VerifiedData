@@ -12,8 +12,9 @@ import * as ed from "@noble/ed25519";
  * Two supported key types:
  *  - secp256k1 (EVM linked): the 32-byte digest is signed with EIP-191
  *    personal_sign semantics via viem (matches ethers wallet.signMessage).
- *  - ed25519: the raw 32-byte digest is signed with @noble/ed25519 —
- *    identical to scripts/ed25519-agent.mjs / Ed25519Agent.signRequest.
+ *  - ed25519 (legacy agents registered before VerifiedData went EVM-only):
+ *    the raw 32-byte digest is signed with @noble/ed25519. Existing stored
+ *    ed25519 credentials keep working; new registrations are EVM-only.
  *
  * Private key material never leaves the browser tab and is never logged.
  */
@@ -33,49 +34,6 @@ export interface LoadedAgentKey {
   secretKeyHex?: string;
   /** Sign the raw 32-byte request digest. */
   signDigest(digest: Uint8Array): Promise<`0x${string}`>;
-}
-
-/**
- * Import the customer Ed25519 key file produced by
- * scripts/register-agent-ed25519.mjs. Parsed in memory only.
- */
-export async function importEd25519KeyFile(file: { text(): Promise<string> }): Promise<LoadedAgentKey> {
-  const text = await file.text();
-  let parsed: Record<string, unknown>;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    throw new Error("Key file is not valid JSON");
-  }
-  if (parsed.algorithm !== undefined && parsed.algorithm !== "ed25519") {
-    throw new Error("Key file is not an Ed25519 VerifiedData key file");
-  }
-  const priv = parsed.privateKey ?? parsed.private_key ?? parsed.secretKey;
-  const pub = parsed.publicKey ?? parsed.public_key ?? parsed.pubkey;
-  if (typeof priv !== "string" || typeof pub !== "string") {
-    throw new Error("Key file must contain privateKey and publicKey fields");
-  }
-  const privHex = priv.replace(/^0x/, "").toLowerCase();
-  const pubHex = pub.replace(/^0x/, "").toLowerCase();
-  if (!/^[0-9a-f]{64}$/.test(privHex) || !/^[0-9a-f]{64}$/.test(pubHex)) {
-    throw new Error("Key file keys must be 64 hex chars");
-  }
-  const privBytes = hexToBytes(`0x${privHex}`);
-  const derivedPub = await ed.getPublicKeyAsync(privBytes);
-  if (bytesToHex(derivedPub).slice(2) !== pubHex) {
-    throw new Error("Key file public key does not match the private key");
-  }
-  const address = deriveAgentAddress(pubHex);
-  return {
-    keyType: "ed25519",
-    address,
-    publicKeyHex: pubHex,
-    secretKeyHex: privHex,
-    signDigest: async (digest) => {
-      const sig = await ed.signAsync(digest, privBytes);
-      return bytesToHex(sig) as `0x${string}`;
-    },
-  };
 }
 
 /**
@@ -162,54 +120,11 @@ export async function signAgentRequest(
   return headers;
 }
 
-// ── Browser-side key generation & Self challenge signing ────────────────────
-// Mirrors src/ed25519.js (backend/CLI) — same wire formats, client-side only.
+// ── Persistent (customer-scoped) key records ────────────────────────────────
+// Ed25519 records only ever come from storage written before VerifiedData
+// went EVM-only; they are still honored so existing agents keep working.
 
 export const ED25519_PUBKEY_RE = /^[0-9a-fA-F]{64}$/;
-export const CHALLENGE_HASH_RE = /^0x[0-9a-fA-F]{64}$/;
-
-/**
- * Generate a fresh Ed25519 agent keypair entirely in the browser.
- * The secret key never leaves this function's caller's memory except into
- * the customer's own browser storage (keyStore.ts) — never to any server.
- */
-export async function generateEd25519AgentKey(): Promise<LoadedAgentKey> {
-  const { secretKey, publicKey } = await ed.keygenAsync();
-  const pubHex = bytesToHex(publicKey).slice(2); // 64 hex, no 0x
-  const privHex = bytesToHex(secretKey).slice(2);
-  const address = deriveAgentAddress(pubHex);
-  return {
-    keyType: "ed25519",
-    address,
-    publicKeyHex: pubHex,
-    secretKeyHex: privHex,
-    signDigest: async (digest) => {
-      const sig = await ed.signAsync(digest, secretKey);
-      return bytesToHex(sig) as `0x${string}`;
-    },
-  };
-}
-
-/**
- * Sign a Self ed25519-challenge `challengeHash` ("0x" + 64 hex) with the
- * agent's Ed25519 secret key. Returns the 128-hex signature (no 0x) that
- * POST /agents/registration/start expects as `ed25519Signature`.
- * The signature is over the 32 RAW bytes of the hash, not the hex string.
- */
-export async function signRegistrationChallenge(
-  secretKeyHex: string,
-  challengeHashHex: string
-): Promise<string> {
-  if (!CHALLENGE_HASH_RE.test(challengeHashHex)) {
-    throw new Error("challengeHash must be 0x + 64 hex chars");
-  }
-  const secretKey = hexToBytes(`0x${secretKeyHex.replace(/^0x/, "")}`);
-  const challengeBytes = hexToBytes(`0x${challengeHashHex.slice(2)}`);
-  const sig = await ed.signAsync(challengeBytes, secretKey);
-  return bytesToHex(sig).slice(2);
-}
-
-// ── Persistent (customer-scoped) key records ────────────────────────────────
 
 /**
  * The serializable form of an agent key for browser storage. Contains secret

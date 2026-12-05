@@ -3,16 +3,30 @@ import { bytesToHex, hexToBytes, verifyMessage } from "viem";
 import * as ed from "@noble/ed25519";
 import { computeSigningMessage } from "@selfxyz/agent-sdk/dist/signing.js";
 import {
+  agentKeyFromStored,
   canonicalizeSigningUrl,
   computeSigningDigest,
   createAgentKeyBackup,
   deriveAgentAddress,
-  importEd25519KeyFile,
   importEvmAgentKey,
   signAgentRequest,
+  type StoredAgentKey,
 } from "../src/agent/signer";
 
-const fakeFile = (json: string) => ({ text: async () => json });
+/** Build a stored-record Ed25519 key the way pre-EVM-only registrations did. */
+async function storedEd25519Key(): Promise<StoredAgentKey> {
+  const { secretKey, publicKey } = await ed.keygenAsync();
+  const publicKeyHex = bytesToHex(publicKey).slice(2);
+  return {
+    customerId: "cust-1",
+    keyType: "ed25519",
+    address: deriveAgentAddress(publicKeyHex),
+    publicKeyHex,
+    secretKeyHex: bytesToHex(secretKey).slice(2),
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
 
 describe("canonicalizeSigningUrl", () => {
   it("reduces absolute URLs to path+query", () => {
@@ -42,22 +56,22 @@ describe("computeSigningDigest — SDK compatibility", () => {
   });
 });
 
-describe("ed25519 agent key", () => {
-  it("imports key file, derives address, signs verifiable digest", async () => {
-    const { secretKey, publicKey } = await ed.keygenAsync();
-    const pubHex = bytesToHex(publicKey).slice(2);
-    const file = fakeFile(
-      JSON.stringify({ algorithm: "ed25519", privateKey: bytesToHex(secretKey).slice(2), publicKey: pubHex })
-    );
-    const key = await importEd25519KeyFile(file);
-    expect(key.keyType).toBe("ed25519");
-    expect(key.publicKeyHex).toBe(pubHex);
-    expect(key.address).toBe(deriveAgentAddress(pubHex));
+describe("ed25519 agent key (legacy stored records)", () => {
+  it("loads a stored ed25519 key, derives address, signs verifiable digest", async () => {
+    const stored = await storedEd25519Key();
+    const key = await agentKeyFromStored(stored);
+    expect(key).not.toBeNull();
+    expect(key!.keyType).toBe("ed25519");
+    expect(key!.publicKeyHex).toBe(stored.publicKeyHex);
+    expect(key!.address).toBe(stored.address);
 
-    const headers = await signAgentRequest(key, "GET", "/v1/data/8317100");
+    const publicKey = await ed.getPublicKeyAsync(
+      hexToBytes(`0x${stored.secretKeyHex}`)
+    );
+    const headers = await signAgentRequest(key!, "GET", "/v1/data/8317100");
     expect(headers["x-self-agent-keytype"]).toBe("ed25519");
-    expect(headers["x-self-agent-key"]).toBe(`0x${pubHex}`);
-    expect(headers["x-self-agent-address"]).toBe(key.address);
+    expect(headers["x-self-agent-key"]).toBe(`0x${stored.publicKeyHex}`);
+    expect(headers["x-self-agent-address"]).toBe(key!.address);
     expect(headers["x-self-agent-signature"]).toMatch(/^0x[0-9a-f]{128}$/);
     expect(Number(headers["x-self-agent-timestamp"])).toBeGreaterThan(0);
 
@@ -72,16 +86,10 @@ describe("ed25519 agent key", () => {
     expect(ok).toBe(true);
   });
 
-  it("rejects mismatched public key", async () => {
-    const a = await ed.keygenAsync();
-    const b = await ed.keygenAsync();
-    const file = fakeFile(
-      JSON.stringify({
-        privateKey: bytesToHex(a.secretKey).slice(2),
-        publicKey: bytesToHex(b.publicKey).slice(2),
-      })
-    );
-    await expect(importEd25519KeyFile(file)).rejects.toThrow(/does not match/);
+  it("rejects a stored record whose address does not match the key", async () => {
+    const stored = await storedEd25519Key();
+    stored.address = deriveAgentAddress("00".repeat(32));
+    await expect(agentKeyFromStored(stored)).resolves.toBeNull();
   });
 });
 
@@ -139,26 +147,19 @@ describe("agent key backups", () => {
     expect(backup.content).not.toContain(key.address);
   });
 
-  it("creates an import-compatible Ed25519 JSON backup", async () => {
-    const { secretKey, publicKey } = await ed.keygenAsync();
-    const pubHex = bytesToHex(publicKey).slice(2);
-    const key = await importEd25519KeyFile(
-      fakeFile(
-        JSON.stringify({
-          privateKey: bytesToHex(secretKey).slice(2),
-          publicKey: pubHex,
-        })
-      )
-    );
-    const backup = createAgentKeyBackup(key, {
+  it("creates an import-compatible Ed25519 JSON backup for stored keys", async () => {
+    const stored = await storedEd25519Key();
+    const key = await agentKeyFromStored(stored);
+    expect(key).not.toBeNull();
+    const backup = createAgentKeyBackup(key!, {
       agentId: 7,
-      agentAddress: key.address,
+      agentAddress: key!.address,
     });
     expect(backup.fileName).toBe("verifieddata-agent-7-ed25519-key-backup.json");
     const parsed = JSON.parse(backup.content);
     expect(parsed.format).toBe("verifieddata-agent-key-backup");
     expect(parsed.keyType).toBe("ed25519");
-    expect(parsed.privateKey).toBe(key.secretKeyHex);
-    expect(parsed.publicKey).toBe(pubHex);
+    expect(parsed.privateKey).toBe(stored.secretKeyHex);
+    expect(parsed.publicKey).toBe(stored.publicKeyHex);
   });
 });

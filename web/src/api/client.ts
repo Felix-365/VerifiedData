@@ -151,16 +151,7 @@ export const endpoints = {
     api.get<{ ok: boolean; agent: Agent | null; keyRecovery?: AgentKeyRecovery | null }>(
       "/agents"
     ),
-  ed25519Challenge: (pubkey: string) =>
-    api.post<{ ok: boolean; challengeHash: string; nonce?: string }>(
-      "/agents/registration/ed25519-challenge",
-      { pubkey }
-    ),
-  startRegistration: (opts?: {
-    mode?: "linked" | "ed25519-linked";
-    ed25519Pubkey?: string;
-    ed25519Signature?: string;
-  }) =>
+  startRegistration: (opts?: { mode?: "linked" }) =>
     api.post<{ ok: boolean; registration: Registration }>(
       "/agents/registration/start",
       opts ?? {}

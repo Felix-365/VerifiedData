@@ -1,16 +1,15 @@
 import { describe, it, expect, beforeEach } from "vitest";
 import "fake-indexeddb/auto";
 import * as ed from "@noble/ed25519";
-import { keccak256, hexToBytes } from "viem";
+import { keccak256, hexToBytes, bytesToHex } from "viem";
 import {
-  generateEd25519AgentKey,
   importEvmAgentKey,
-  signRegistrationChallenge,
   signAgentRequest,
   computeSigningDigest,
   toStoredAgentKey,
   agentKeyFromStored,
   deriveAgentAddress,
+  type LoadedAgentKey,
   type StoredAgentKey,
 } from "../src/agent/signer";
 import {
@@ -22,6 +21,24 @@ import {
 
 const CUST_A = "cust-a-1111";
 const CUST_B = "cust-b-2222";
+
+/**
+ * Build a legacy Ed25519 LoadedAgentKey the way stored records from before
+ * VerifiedData went EVM-only look. New registrations no longer create these.
+ */
+async function makeEd25519Key(): Promise<LoadedAgentKey> {
+  const { secretKey, publicKey } = await ed.keygenAsync();
+  const pubHex = bytesToHex(publicKey).slice(2);
+  const privHex = bytesToHex(secretKey).slice(2);
+  return {
+    keyType: "ed25519",
+    address: deriveAgentAddress(pubHex),
+    publicKeyHex: pubHex,
+    secretKeyHex: privHex,
+    signDigest: async (digest) =>
+      bytesToHex(await ed.signAsync(digest, secretKey)) as `0x${string}`,
+  };
+}
 
 beforeEach(async () => {
   // Wipe the fake IndexedDB between tests.
@@ -35,7 +52,7 @@ beforeEach(async () => {
 
 describe("IndexedDB agent key store", () => {
   it("saves and loads an Ed25519 agent key for a customer", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, key));
     const loaded = await loadStoredAgentKey(CUST_A);
     expect(loaded).not.toBeNull();
@@ -57,8 +74,8 @@ describe("IndexedDB agent key store", () => {
   });
 
   it("isolates keys between customers", async () => {
-    const keyA = await generateEd25519AgentKey();
-    const keyB = await generateEd25519AgentKey();
+    const keyA = await makeEd25519Key();
+    const keyB = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, keyA));
     await saveStoredAgentKey(CUST_B, toStoredAgentKey(CUST_B, keyB));
 
@@ -74,15 +91,15 @@ describe("IndexedDB agent key store", () => {
   });
 
   it("deletes a stored key", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, key));
     await deleteStoredAgentKey(CUST_A);
     expect(await loadStoredAgentKey(CUST_A)).toBeNull();
   });
 
   it("rejects a record whose secret does not match its address", async () => {
-    const keyA = await generateEd25519AgentKey();
-    const keyB = await generateEd25519AgentKey();
+    const keyA = await makeEd25519Key();
+    const keyB = await makeEd25519Key();
     const tampered: StoredAgentKey = {
       ...toStoredAgentKey(CUST_A, keyA),
       address: keyB.address, // address from a different key
@@ -94,7 +111,7 @@ describe("IndexedDB agent key store", () => {
   });
 
   it("rejects malformed secret material", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     const bad: StoredAgentKey = {
       ...toStoredAgentKey(CUST_A, key),
       secretKeyHex: "zz".repeat(32),
@@ -104,7 +121,7 @@ describe("IndexedDB agent key store", () => {
   });
 
   it("refuses to store a record under a different customerId", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     const stored = toStoredAgentKey(CUST_B, key);
     await expect(saveStoredAgentKey(CUST_A, stored)).rejects.toThrow(/customerId mismatch/);
   });
@@ -112,7 +129,7 @@ describe("IndexedDB agent key store", () => {
 
 describe("agentKeyFromStored validation", () => {
   it("round-trips a generated Ed25519 key", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     const stored = toStoredAgentKey(CUST_A, key);
     const rebuilt = await agentKeyFromStored(stored);
     expect(rebuilt).not.toBeNull();
@@ -120,7 +137,7 @@ describe("agentKeyFromStored validation", () => {
   });
 
   it("returns null for a tampered ed25519 public key", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     const stored: StoredAgentKey = {
       ...toStoredAgentKey(CUST_A, key),
       publicKeyHex: "ab".repeat(32),
@@ -140,27 +157,9 @@ describe("agentKeyFromStored validation", () => {
   });
 });
 
-describe("Ed25519 registration challenge flow (browser-side)", () => {
-  it("generated key -> challenge signature verifies against the public key", async () => {
-    const key = await generateEd25519AgentKey();
-    const challengeHash =
-      "0x" + keccak256(new TextEncoder().encode("self-agent-id:test-challenge")).slice(2);
-    const signature = await signRegistrationChallenge(key.secretKeyHex!, challengeHash);
-    expect(signature).toMatch(/^[0-9a-f]{128}$/);
-    // Verify with the raw 32 bytes, exactly as the Self API expects.
-    const challengeBytes = hexToBytes(`0x${challengeHash.slice(2)}`);
-    const sigBytes = hexToBytes(`0x${signature}`);
-    const pubBytes = hexToBytes(`0x${key.publicKeyHex}`);
-    expect(await ed.verifyAsync(sigBytes, challengeBytes, pubBytes)).toBe(true);
-  });
-
-  it("rejects malformed challenge hashes", async () => {
-    const key = await generateEd25519AgentKey();
-    await expect(signRegistrationChallenge(key.secretKeyHex!, "not-a-hash")).rejects.toThrow();
-  });
-
+describe("legacy Ed25519 key derivation", () => {
   it("derived agent address matches the verifier convention", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     const hash = keccak256(hexToBytes(`0x${key.publicKeyHex}`));
     const expected = `0x${hash.slice(-40)}`;
     expect(key.address.toLowerCase()).toBe(expected.toLowerCase());
@@ -170,7 +169,7 @@ describe("Ed25519 registration challenge flow (browser-side)", () => {
 
 describe("stored credentials produce valid request signatures", () => {
   it("a key loaded from IndexedDB signs requests identically to the original", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, key));
     const loaded = (await loadStoredAgentKey(CUST_A))!;
 

@@ -1,8 +1,29 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import "fake-indexeddb/auto";
 import { renderHook, waitFor, act } from "@testing-library/react";
-import { generateEd25519AgentKey, toStoredAgentKey } from "../src/agent/signer";
+import * as ed from "@noble/ed25519";
+import { bytesToHex } from "viem";
+import {
+  deriveAgentAddress,
+  toStoredAgentKey,
+  type LoadedAgentKey,
+} from "../src/agent/signer";
 import { saveStoredAgentKey } from "../src/agent/keyStore";
+
+/** Legacy Ed25519 credential fixture (pre-EVM-only stored records). */
+async function makeEd25519Key(): Promise<LoadedAgentKey> {
+  const { secretKey, publicKey } = await ed.keygenAsync();
+  const pubHex = bytesToHex(publicKey).slice(2);
+  const privHex = bytesToHex(secretKey).slice(2);
+  return {
+    keyType: "ed25519",
+    address: deriveAgentAddress(pubHex),
+    publicKeyHex: pubHex,
+    secretKeyHex: privHex,
+    signDigest: async (digest) =>
+      bytesToHex(await ed.signAsync(digest, secretKey)) as `0x${string}`,
+  };
+}
 
 // Mock the auth context — the hook only needs customer + status.
 const authState = {
@@ -37,7 +58,7 @@ describe("useAgentKey", () => {
   });
 
   it("auto-loads the customer's stored key after authentication", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, key));
 
     authState.customer = { id: CUST_A, walletAddress: "0xabc" };
@@ -50,8 +71,8 @@ describe("useAgentKey", () => {
   });
 
   it("never loads another customer's key", async () => {
-    const keyA = await generateEd25519AgentKey();
-    const keyB = await generateEd25519AgentKey();
+    const keyA = await makeEd25519Key();
+    const keyB = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, keyA));
     await saveStoredAgentKey(CUST_B, toStoredAgentKey(CUST_B, keyB));
 
@@ -65,7 +86,7 @@ describe("useAgentKey", () => {
   });
 
   it("clears in-memory credentials when the customer logs out", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, key));
     authState.customer = { id: CUST_A, walletAddress: "0xabc" };
     authState.status = "authenticated";
@@ -84,7 +105,7 @@ describe("useAgentKey", () => {
   });
 
   it("does not persist without explicit remember() consent", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     authState.customer = { id: CUST_A, walletAddress: "0xabc" };
     authState.status = "authenticated";
 
@@ -107,7 +128,7 @@ describe("useAgentKey", () => {
   });
 
   it("forget() removes stored credentials and clears state", async () => {
-    const key = await generateEd25519AgentKey();
+    const key = await makeEd25519Key();
     await saveStoredAgentKey(CUST_A, toStoredAgentKey(CUST_A, key));
     authState.customer = { id: CUST_A, walletAddress: "0xabc" };
     authState.status = "authenticated";

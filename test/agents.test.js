@@ -71,11 +71,6 @@ function makeFakeProvider() {
         humanInstructions: ["Scan the QR code"],
       };
     },
-    async startEd25519({ humanAddress }) {
-      // ed25519-linked sessions behave like linked ones for the fake; the
-      // route records agentPubkey from the request body itself.
-      return this.start({ humanAddress });
-    },
     async poll({ sessionToken }) {
       const s = sessions.get(sessionToken);
       if (!s) throw new Error("unknown session token");
@@ -451,10 +446,17 @@ test("export maps Self's expired-window response to 410", dbTest, async () => {
   assert.ok(!JSON.stringify(body).includes("fake-tok"), "session token must not leak");
 });
 
-test("ed25519-linked completed session cannot export a key", dbTest, async () => {
+test("ed25519 registration mode and challenge endpoint are gone", dbTest, async () => {
   const { cookie } = await login();
-  // ed25519-linked requires pubkey + signature format only (fake provider
-  // does not verify the signature cryptographically).
+
+  // The ed25519 challenge endpoint no longer exists.
+  const challenge = await authed(cookie, "/agents/registration/ed25519-challenge", {
+    method: "POST",
+    body: JSON.stringify({ pubkey: "ab".repeat(32) }),
+  });
+  assert.equal(challenge.status, 404);
+
+  // ed25519-linked is rejected; only "linked" is accepted.
   const start = await authed(cookie, "/agents/registration/start", {
     method: "POST",
     body: JSON.stringify({
@@ -463,25 +465,54 @@ test("ed25519-linked completed session cannot export a key", dbTest, async () =>
       ed25519Signature: "cd".repeat(64),
     }),
   });
-  assert.equal(start.status, 201, await start.clone().text());
-  const { registration } = await start.json();
+  assert.equal(start.status, 400);
+  const bogus = await authed(cookie, "/agents/registration/start", {
+    method: "POST",
+    body: JSON.stringify({ mode: "bogus" }),
+  });
+  assert.equal(bogus.status, 400);
+});
 
-  for (const sess of fake.sessions.values()) {
-    if (sess.agentAddress === registration.agentAddress) {
-      sess.stage = "completed";
-      sess.agentId = sess.presetAgentId;
-    }
-  }
-  const status = await authed(cookie, `/agents/registration/${registration.id}`);
-  const done = await status.json();
-  assert.equal(done.registration.status, "completed");
-  assert.equal(done.agent.keyType, "ed25519");
+test("legacy ed25519 agent records are preserved but cannot export a key", dbTest, async () => {
+  const { schema } = await import("../src/db/index.js");
+  const { encryptToken } = await import("../src/sessionEncryption.js");
 
-  const agentList = await authed(cookie, "/agents");
-  const agentListBody = await agentList.json();
-  assert.equal(agentListBody.agent.keyType, "ed25519");
-  assert.equal(agentListBody.keyRecovery, null);
+  const { cookie, customer } = await login();
+  const agentAddress = `0x${"ed".repeat(20)}`;
+  const pubkey = "ab".repeat(32);
 
-  const res = await authed(cookie, `/agents/registration/${registration.id}/export`, { method: "POST" });
+  // Seed a pre-EVM-only ed25519 agent + its completed session directly,
+  // exactly as finalizeSession would have written them.
+  const [session] = await handle.db
+    .insert(schema.registrationSessions)
+    .values({
+      customerId: customer.id,
+      selfSessionToken: encryptToken("legacy-session-token"),
+      status: "completed",
+      agentAddress,
+      agentPubkey: pubkey,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    .returning();
+  await handle.db.insert(schema.agents).values({
+    customerId: customer.id,
+    agentId: 424242,
+    agentAddress,
+    humanAddress: customer.walletAddress,
+    network: "testnet",
+    keyType: "ed25519",
+    agentKey: pubkey,
+    status: "registered",
+  });
+
+  // The record is returned intact — existing identity data is not broken.
+  const list = await authed(cookie, "/agents");
+  const listBody = await list.json();
+  assert.equal(listBody.agent.keyType, "ed25519");
+  assert.equal(listBody.agent.agentKey, pubkey);
+  assert.equal(listBody.keyRecovery, null);
+
+  // ...but Self export is still refused for ed25519 agents.
+  const res = await authed(cookie, `/agents/registration/${session.id}/export`, { method: "POST" });
   assert.equal(res.status, 400);
 });

@@ -4,7 +4,6 @@ import { config } from "../config.js";
 import { schema, normalizeWalletAddress } from "../db/index.js";
 import { requireCustomer } from "./auth.js";
 import { RegistrationProviderError } from "../registration.js";
-import { PUBKEY_RE, SIGNATURE_RE } from "../ed25519.js";
 import { encryptToken, decryptToken, SessionEncryptionError } from "../sessionEncryption.js";
 
 /**
@@ -176,36 +175,8 @@ export function createAgentsRouter({ db, registration } = {}) {
     });
   }));
 
-  // POST /agents/registration/ed25519-challenge — step 1 of customer-controlled
-  // Ed25519 registration. The customer signs the returned challengeHash locally;
-  // the private key never leaves their machine. Only the PUBLIC key is sent.
-  router.post("/registration/ed25519-challenge", ...auth, h(async (req, res) => {
-    const body = req.body ?? {};
-    if (Object.keys(body).some((k) => /private|secret/i.test(k))) {
-      return res.status(400).json({ ok: false, error: "private key material is not accepted" });
-    }
-    const pubkey = String(body.pubkey ?? "").trim();
-    if (!PUBKEY_RE.test(pubkey)) {
-      return res.status(400).json({ ok: false, error: "pubkey must be 64 hex chars (no 0x)" });
-    }
-    try {
-      const challenge = await registration.getEd25519Challenge({
-        pubkey,
-        humanAddress: req.customer.walletAddress,
-      });
-      res.json({ ok: true, challengeHash: challenge.challengeHash, nonce: challenge.nonce });
-    } catch (err) {
-      if (err instanceof RegistrationProviderError) {
-        return res.status(502).json({ ok: false, error: "challenge service unavailable" });
-      }
-      throw err;
-    }
-  }));
-
   // POST /agents/registration/start — begin linked Self registration.
-  // mode "linked" (default): Self generates the EVM agent key.
-  // mode "ed25519-linked": customer supplies pubkey + challenge signature;
-  // the agent private key never reaches this server.
+  // Linked EVM is the only supported mode: Self generates the agent key.
   router.post("/registration/start", ...auth, h(async (req, res) => {
     if (await findAgent(req.customer.id)) {
       return res.status(409).json({ ok: false, error: "customer already has a registered agent" });
@@ -216,20 +187,8 @@ export function createAgentsRouter({ db, registration } = {}) {
       return res.status(400).json({ ok: false, error: "private key material is not accepted" });
     }
     const mode = body.mode ?? "linked";
-    if (mode !== "linked" && mode !== "ed25519-linked") {
-      return res.status(400).json({ ok: false, error: "mode must be 'linked' or 'ed25519-linked'" });
-    }
-    let agentPubkey = null;
-    if (mode === "ed25519-linked") {
-      const pubkey = String(body.ed25519Pubkey ?? "").trim();
-      const signature = String(body.ed25519Signature ?? "").trim();
-      if (!PUBKEY_RE.test(pubkey) || !SIGNATURE_RE.test(signature)) {
-        return res.status(400).json({
-          ok: false,
-          error: "ed25519-linked requires ed25519Pubkey (64 hex) and ed25519Signature (128 hex)",
-        });
-      }
-      agentPubkey = pubkey.toLowerCase();
+    if (mode !== "linked") {
+      return res.status(400).json({ ok: false, error: "mode must be 'linked'" });
     }
 
     // Expire stale pending rows, then rely on the partial unique index for
@@ -260,13 +219,7 @@ export function createAgentsRouter({ db, registration } = {}) {
 
     let started;
     try {
-      started = agentPubkey
-        ? await registration.startEd25519({
-            humanAddress: req.customer.walletAddress,
-            pubkey: agentPubkey,
-            signature: String(body.ed25519Signature).trim(),
-          })
-        : await registration.start({ humanAddress: req.customer.walletAddress });
+      started = await registration.start({ humanAddress: req.customer.walletAddress });
     } catch (err) {
       const status = err instanceof RegistrationProviderError && err.status === 409 ? 409 : 502;
       return res.status(status).json({ ok: false, error: "registration provider rejected the request" });
@@ -291,7 +244,6 @@ export function createAgentsRouter({ db, registration } = {}) {
           deepLink: started.deepLink ?? null,
           scanUrl: started.scanUrl ?? null,
           agentAddress: started.agentAddress ? normalizeWalletAddress(started.agentAddress) : null,
-          agentPubkey,
           expiresAt,
         })
         .returning();

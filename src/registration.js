@@ -79,47 +79,6 @@ export function createSelfRegistrationProvider({ apiBase, network } = {}) {
     },
 
     /**
-     * Step 1 of ed25519-linked registration: fetch the challenge the agent's
-     * Ed25519 key must sign. The backend only ever sees the PUBLIC key and the
-     * human wallet — never private key material.
-     */
-    async getEd25519Challenge({ pubkey, humanAddress }) {
-      return apiFetch(`${base}/api/agent/register/ed25519-challenge`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ pubkey, network: net, humanAddress }),
-      });
-    },
-
-    /**
-     * Start an ed25519-linked registration. ed25519Signature must be the
-     * 128-hex Ed25519 signature over the 32 raw bytes of the challengeHash
-     * returned by getEd25519Challenge (produced client-side by the customer).
-     */
-    async startEd25519({ humanAddress, pubkey, signature }) {
-      const data = await apiFetch(`${base}/api/agent/register`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "ed25519-linked",
-          network: net,
-          humanAddress,
-          ed25519Pubkey: pubkey,
-          ed25519Signature: signature,
-        }),
-      });
-      return {
-        sessionToken: data.sessionToken,
-        stage: data.stage,
-        deepLink: data.deepLink,
-        scanUrl: data.scanUrl,
-        agentAddress: data.agentAddress,
-        expiresAt: data.expiresAt,
-        humanInstructions: Array.isArray(data.humanInstructions) ? data.humanInstructions : [],
-      };
-    },
-
-    /**
      * Export the generated agent private key for an EVM-mode registration
      * (linked / wallet-free / privy / smartwallet). Requires the LATEST
      * rotated session token — the one returned by the status poll that

@@ -1,11 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { endpoints, type CatalogueMetric } from "../api/client";
 import { useAuth } from "../auth/AuthContext";
 import { ensureActiveCeloNetwork, getProvider } from "../auth/wallet";
 import { ACTIVE_CELO_NETWORK, explorerTxUrl, networkLabel } from "../networks";
 import {
-  importEd25519KeyFile,
   importEvmAgentKey,
   signAgentRequest,
 } from "../agent/signer";
@@ -42,7 +41,6 @@ export default function Metric() {
   const [evmKeyInput, setEvmKeyInput] = useState("");
   const [rememberChoice, setRememberChoice] = useState(true);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
-  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     endpoints
@@ -54,18 +52,6 @@ export default function Metric() {
       })
       .catch((err) => setCatalogueError(err instanceof Error ? err.message : "catalogue unavailable"));
   }, [id]);
-
-  const onKeyFile = async (file: File | undefined) => {
-    if (!file) return;
-    setKeyError(null);
-    try {
-      const key = await importEd25519KeyFile(file);
-      agentCreds.setEphemeral(key);
-      if (rememberChoice) await agentCreds.remember(key);
-    } catch (err) {
-      setKeyError(err instanceof Error ? err.message : "could not import key file");
-    }
-  };
 
   const onEvmKey = async () => {
     setKeyError(null);
@@ -218,38 +204,22 @@ export default function Metric() {
               />
               Remember imported agent keys on this device (stored only in this browser)
             </label>
-            <div className="grid grid-2">
-              <div>
+            <div>
+              <div className="row">
                 <input
-                  ref={fileRef}
-                  type="file"
-                  accept=".json,application/json"
-                  style={{ display: "none" }}
-                  onChange={(e) => void onKeyFile(e.target.files?.[0])}
+                  className="input mono"
+                  style={{ flex: 1 }}
+                  placeholder="0x + 64 hex (EVM agent key)"
+                  value={evmKeyInput}
+                  onChange={(e) => setEvmKeyInput(e.target.value)}
+                  type="password"
                 />
-                <button className="btn" onClick={() => fileRef.current?.click()}>
-                  Import Ed25519 key file
-                </button>
-                <p className="muted small" style={{ marginTop: 6 }}>
-                  The <code>agent-ed25519-key.json</code> produced by registration.
-                </p>
+                <button className="btn btn-sm" onClick={() => void onEvmKey()}>Use</button>
               </div>
-              <div>
-                <div className="row">
-                  <input
-                    className="input mono"
-                    style={{ flex: 1 }}
-                    placeholder="0x + 64 hex (EVM agent key)"
-                    value={evmKeyInput}
-                    onChange={(e) => setEvmKeyInput(e.target.value)}
-                    type="password"
-                  />
-                  <button className="btn btn-sm" onClick={() => void onEvmKey()}>Use</button>
-                </div>
-                <p className="muted small" style={{ marginTop: 6 }}>
-                  EVM-linked agent private key.
-                </p>
-              </div>
+              <p className="muted small" style={{ marginTop: 6 }}>
+                EVM-linked agent private key. Ed25519 agent keys registered
+                earlier still work from this browser's saved credentials.
+              </p>
             </div>
           </div>
         )}

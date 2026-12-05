@@ -9,7 +9,6 @@ import type { Agent as AgentRecord, AgentKeyRecovery } from "../src/api/client";
 const mocks = vi.hoisted(() => ({
   agent: vi.fn(),
   exportAgentKey: vi.fn(),
-  ed25519Challenge: vi.fn(),
   startRegistration: vi.fn(),
   registrationStatus: vi.fn(),
 }));

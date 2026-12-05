@@ -12,8 +12,10 @@ let n = 0;
 
 async function loadConfig(env = {}) {
   for (const key of ["X402_NETWORK", "X402_ASSET", "SIWE_CHAIN_ID"]) {
-    if (env[key] === undefined) delete process.env[key];
-    else process.env[key] = env[key];
+    // Set "" rather than deleting: config.js imports dotenv/config, which would
+    // otherwise re-populate the key from .env on the next fresh module import.
+    // Empty string is falsy, so config falls back to its defaults either way.
+    process.env[key] = env[key] ?? "";
   }
   const { config } = await import(`../src/config.js?networks=${++n}`);
   return config;

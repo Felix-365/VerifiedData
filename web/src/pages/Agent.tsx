@@ -9,9 +9,7 @@ import {
 import { Card, Badge, Spinner, ErrorBox, EmptyState, StatusBadge, fmtDate } from "../components/ui";
 import {
   createAgentKeyBackup,
-  generateEd25519AgentKey,
   importEvmAgentKey,
-  signRegistrationChallenge,
   type AgentKeyBackup,
   type LoadedAgentKey,
 } from "../agent/signer";
@@ -24,18 +22,14 @@ const POLL_MS = 5000;
 // completion, so this estimate is intentionally conservative UI guidance.
 const SELF_EXPORT_WINDOW_MS = 30 * 60 * 1000;
 
-type RegMode = "ed25519" | "linked";
-
 export default function Agent() {
   const [agent, setAgent] = useState<Agent | null | undefined>(undefined);
   const [registration, setRegistration] = useState<Registration | null>(null);
   const [keyRecovery, setKeyRecovery] = useState<AgentKeyRecovery | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [regMode, setRegMode] = useState<RegMode>("ed25519");
-  const [storeKeyConsent, setStoreKeyConsent] = useState(true);
-  // Ed25519 keypair generated in-browser for an in-flight registration.
-  // Lives only in memory until the customer consents to store it.
+  // Exported EVM agent key held in memory until the customer consents to
+  // store it. Lives only in this tab — never sent anywhere but signatures.
   const [pendingKey, setPendingKey] = useState<LoadedAgentKey | null>(null);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const agentCreds = useAgentKey();
@@ -77,21 +71,16 @@ export default function Agent() {
           stopPolling();
           if (data.agent) {
             setAgent(data.agent);
-            // Browser-generated Ed25519 key: verify the registered address
-            // matches our key, then store it if the customer consented.
             if (pendingKey) {
+              // Defensive: a pendingKey should not exist for a fresh linked
+              // registration, but verify the address before storing anyway.
               const match =
                 data.agent.agentAddress.toLowerCase() === pendingKey.address.toLowerCase();
-              if (match && storeKeyConsent) {
-                await agentCreds.remember(pendingKey).catch(() => {});
-                setPendingKey(null);
-              } else if (!match) {
-                setError("registered agent address does not match the generated key — do not use these credentials");
+              if (!match) {
+                setError("registered agent address does not match the pending key — do not use these credentials");
                 setPendingKey(null);
               }
-              // If matched but no consent: keep pendingKey so the UI can
-              // offer a save prompt — the key exists nowhere else.
-            } else if (data.agent.keyType !== "ed25519" && !pendingKey) {
+            } else if (data.agent.keyType !== "ed25519") {
               // Linked (EVM) mode: Self generated the agent key server-side.
               // Export it once (Self allows ~30 min post-completion), verify
               // it derives the registered agent address, then offer to save.
@@ -123,30 +112,15 @@ export default function Agent() {
     }, POLL_MS);
     return stopPolling;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [registration?.id, registration?.status, refresh, pendingKey, storeKeyConsent]);
+  }, [registration?.id, registration?.status, refresh, pendingKey]);
 
   const startRegistration = async () => {
     setBusy(true);
     setError(null);
     setPendingKey(null);
     try {
-      if (regMode === "ed25519") {
-        // Generate the agent keypair in-browser. Only the PUBLIC key and a
-        // signature over Self's public challenge ever leave this machine.
-        const key = await generateEd25519AgentKey();
-        const { data: challenge } = await endpoints.ed25519Challenge(key.publicKeyHex!);
-        const signature = await signRegistrationChallenge(key.secretKeyHex!, challenge.challengeHash);
-        const { data } = await endpoints.startRegistration({
-          mode: "ed25519-linked",
-          ed25519Pubkey: key.publicKeyHex!,
-          ed25519Signature: signature,
-        });
-        setPendingKey(key);
-        setRegistration(data.registration);
-      } else {
-        const { data } = await endpoints.startRegistration({ mode: "linked" });
-        setRegistration(data.registration);
-      }
+      const { data } = await endpoints.startRegistration({ mode: "linked" });
+      setRegistration(data.registration);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409 && (err.body as { registration?: Registration })?.registration) {
         setRegistration((err.body as { registration: Registration }).registration);
@@ -243,45 +217,13 @@ export default function Agent() {
         <Card title="Register your agent">
           <EmptyState
             title="No Self Agent registered"
-            hint={`One customer → one agent. Registration links your wallet to a Self Agent ID on ${ACTIVE_CELO_NETWORK.label}.`}
+            hint={`One customer → one agent. Registration links your wallet to a Self Agent ID on ${ACTIVE_CELO_NETWORK.label} using a linked EVM agent key.`}
           >
-            <div style={{ marginBottom: 14 }}>
-              <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 6 }}>
-                <input
-                  type="radio"
-                  name="reg-mode"
-                  checked={regMode === "ed25519"}
-                  onChange={() => setRegMode("ed25519")}
-                />
-                <span>
-                  <strong>Browser-managed Ed25519 agent</strong> — recommended.
-                  The signing key is generated in this browser and never leaves it.
-                </span>
-              </label>
-              <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <input
-                  type="radio"
-                  name="reg-mode"
-                  checked={regMode === "linked"}
-                  onChange={() => setRegMode("linked")}
-                />
-                <span>
-                  Linked EVM agent — Self generates the agent key; requires a separate
-                  key export step before it can sign requests.
-                </span>
-              </label>
-            </div>
-            {regMode === "ed25519" && (
-              <label className="small" style={{ display: "flex", gap: 6, alignItems: "center", marginBottom: 12 }}>
-                <input
-                  type="checkbox"
-                  checked={storeKeyConsent}
-                  onChange={(e) => setStoreKeyConsent(e.target.checked)}
-                />
-                Save the agent signing key in this browser when registration completes
-                (stored only locally — never sent to any server).
-              </label>
-            )}
+            <p className="muted small" style={{ marginTop: 0 }}>
+              Self generates the agent key during registration. When it
+              completes, you can export the key once (Self allows about 30
+              minutes) and choose whether to keep it on this device.
+            </p>
             <button className="btn btn-primary" disabled={busy} onClick={() => void startRegistration()}>
               {busy ? "Starting…" : "Start registration"}
             </button>
@@ -310,9 +252,9 @@ export default function Agent() {
 
       {error && <ErrorBox message={error} />}
       <p className="muted small">
-        New agents use browser-managed Ed25519 keys — no private key is ever pasted
-        or stored on a server. Existing EVM-linked keys can still be imported on the
-        metric page.
+        New agents use linked EVM keys — Self generates the key and VerifiedData
+        never stores it. Agents registered earlier with Ed25519 keys keep
+        working with their existing credentials.
       </p>
     </div>
   );

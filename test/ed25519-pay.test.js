@@ -16,6 +16,7 @@ import {
 
 // Env must be set before importing modules that read config (live-pay.mjs -> config).
 process.env.X402_NETWORK = "eip155:11142220";
+process.env.X402_ASSET = "0x01C5C0122039549AD1493B8220cABEdD739BC44E";
 process.env.X402_PAY_TO = "0x937b751f8Cc5003674c17900d7fe47D41Bd314Fd";
 process.env.X402_USD_PER_USDC = "1";
 process.env.X402_ENABLED = "true";

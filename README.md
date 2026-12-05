@@ -89,23 +89,18 @@ and a mocked-verified-agent success path that still proxies upstream data.
 Mainnet requires a real passport scan by a named human — deferred until the
 hackathon submission is ready.
 
-## Customer-owned agents (Ed25519)
+## Customer-owned agents (linked EVM)
 
-Customers can register their own Self Agent with a locally generated Ed25519
-key — the private key never leaves their machine:
+Agent registration is EVM-only: `POST /agents/registration/start` (or the
+Agent page in the UI) starts a Self `linked` registration in which Self
+generates the agent key. When registration completes, the owner can export
+the key once via `POST /agents/registration/:id/export` (Self allows ~30
+minutes) and optionally store it in the browser for request signing.
 
-```bash
-# after logging in via SIWE (copy the vd_session cookie value)
-export VD_SESSION_COOKIE=vd_session=<token>
-node scripts/register-agent-ed25519.mjs
-```
-
-The script generates a keypair into `~/.verifieddata/agent-ed25519-key.json`
-(mode 0600, gitignored pattern), requests a Self challenge via the backend,
-signs it locally, starts an `ed25519-linked` registration, and polls until the
-customer completes verification in the Self app. The backend stores only the
-public key (`agents.agent_key`, `key_type='ed25519'`). EVM `linked`
-registration remains available as a fallback via `POST /agents/registration/start`.
+Agents registered earlier with Ed25519 keys remain functional — their stored
+credentials and `key_type='ed25519'` records are still honored — but no new
+Ed25519 registrations are accepted. The `scripts/*ed25519*` helpers remain
+for those legacy agents only.
 
 ## Endpoints
 
