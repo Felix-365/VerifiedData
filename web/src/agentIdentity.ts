@@ -9,7 +9,7 @@ import {
   type WalletClient,
 } from "viem";
 import { celo } from "viem/chains";
-import { withAttribution, verifyTx } from "@celo/attribution-tags";
+import { toDataSuffix, withAttribution, verifyTx } from "@celo/attribution-tags";
 import { ATTRIBUTION_CODES } from "./attribution";
 import { CELO_NETWORKS } from "./networks";
 import {
@@ -266,6 +266,65 @@ export async function registerViaBrowserWallet(): Promise<RegistrationResult> {
   }
 
   return { txHash, agentId, blockNumber, agentUri, attributionCodes };
+}
+
+// ERC-8021 tag Loops issued for this hackathon entry — used ONLY by the
+// temporary one-time attribution probe below, never by product flows.
+export const HACKATHON_ATTRIBUTION_TAG = "celo_788d5bdd9094";
+
+export interface AttributionProbeResult {
+  txHash: `0x${string}`;
+  blockNumber: bigint;
+}
+
+/**
+ * TEMPORARY (Loops hackathon): send ONE zero-value Celo mainnet transfer
+ * from the Loops agent wallet to a user-supplied recipient, carrying only
+ * the ERC-8021 attribution suffix in `data`. Same wallet gates as
+ * prepareRegistration(); never automatic — the wallet prompts the user.
+ */
+export async function sendAttributionProbe(
+  recipient: string
+): Promise<AttributionProbeResult> {
+  const provider = getProvider();
+  if (!provider) {
+    throw new Error("No wallet detected — install a wallet with Celo mainnet support");
+  }
+  const address = (await connectWallet()) as `0x${string}`;
+  if (!isLoopsAgentWallet(address)) {
+    throw new Error(
+      `This transaction must be sent from the Loops agent wallet ${LOOPS_AGENT_WALLET}. Connected wallet: ${address}.`
+    );
+  }
+  const to = getAddress(recipient); // validates + EIP-55 checksums; throws on bad input
+  if (to.toLowerCase() === address.toLowerCase()) {
+    throw new Error("Recipient must be a different wallet address than the sender");
+  }
+  await ensureCeloMainnet();
+
+  const walletClient = createWalletClient({
+    account: address,
+    chain: celo,
+    transport: custom(provider as unknown as Parameters<typeof custom>[0]),
+  });
+  const publicClient = createPublicClient({
+    chain: celo,
+    transport: http(CELO_MAINNET_RPC),
+  });
+
+  const txHash = await walletClient.sendTransaction({
+    to,
+    value: 0n,
+    data: toDataSuffix(HACKATHON_ATTRIBUTION_TAG),
+    account: address,
+    chain: celo,
+  } as Parameters<typeof walletClient.sendTransaction>[0]);
+
+  const receipt = await publicClient.waitForTransactionReceipt({ hash: txHash });
+  if (receipt.status !== "success") {
+    throw new Error(`Transaction reverted (${txHash})`);
+  }
+  return { txHash, blockNumber: receipt.blockNumber };
 }
 
 export { describeWalletError };

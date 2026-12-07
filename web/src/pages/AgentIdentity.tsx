@@ -5,12 +5,15 @@ import {
   CELO_MAINNET_CHAIN_ID,
   CELO_MAINNET_EXPLORER,
   ERC8004_REGISTRY,
+  HACKATHON_ATTRIBUTION_TAG,
   LOOPS_AGENT_WALLET,
   agentUriForOrigin,
   isLoopsAgentWallet,
   prepareRegistration,
   registerViaBrowserWallet,
+  sendAttributionProbe,
   describeWalletError,
+  type AttributionProbeResult,
   type RegistrationResult,
 } from "../agentIdentity";
 
@@ -28,6 +31,10 @@ export default function AgentIdentity() {
   const [metaName, setMetaName] = useState<string | null>(null);
   const [result, setResult] = useState<RegistrationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [probeRecipient, setProbeRecipient] = useState("");
+  const [probeBusy, setProbeBusy] = useState(false);
+  const [probeResult, setProbeResult] = useState<AttributionProbeResult | null>(null);
+  const [probeError, setProbeError] = useState<string | null>(null);
 
   const agentUri = agentUriForOrigin(window.location.origin);
 
@@ -64,6 +71,18 @@ export default function AgentIdentity() {
     } catch (err) {
       setError(describeWalletError(err).message);
       setPhase(wallet ? "ready" : "idle");
+    }
+  }
+
+  async function sendProbe() {
+    setProbeBusy(true);
+    setProbeError(null);
+    try {
+      setProbeResult(await sendAttributionProbe(probeRecipient.trim()));
+    } catch (err) {
+      setProbeError(describeWalletError(err).message);
+    } finally {
+      setProbeBusy(false);
     }
   }
 
@@ -135,6 +154,48 @@ export default function AgentIdentity() {
           )}
         </div>
       )}
+
+      {/* TEMPORARY — Loops hackathon one-time attribution probe. Remove after use. */}
+      <Card title="Temporary — Loops attribution probe">
+        <p className="muted small" style={{ marginTop: 0 }}>
+          <strong>TEMPORARY.</strong> Sends ONE zero-value Celo mainnet transaction
+          from the Loops agent wallet to a recipient you supply, tagged{" "}
+          <span className="mono">{HACKATHON_ATTRIBUTION_TAG}</span>. Your wallet will
+          ask you to approve it. Nothing is sent automatically.
+        </p>
+        {probeError && <ErrorBox message={probeError} />}
+        <div className="row" style={{ gap: 8 }}>
+          <input
+            className="input mono"
+            style={{ flex: 1 }}
+            placeholder="Recipient wallet address (0x…)"
+            value={probeRecipient}
+            onChange={(e) => setProbeRecipient(e.target.value)}
+            disabled={probeBusy}
+          />
+          <button
+            className="btn"
+            disabled={probeBusy || !/^0x[0-9a-fA-F]{40}$/.test(probeRecipient.trim())}
+            onClick={() => void sendProbe()}
+          >
+            {probeBusy ? "Awaiting wallet…" : "Send tagged 0-CELO tx"}
+          </button>
+        </div>
+        {probeResult && (
+          <p className="small" style={{ marginBottom: 0 }}>
+            Sent —{" "}
+            <a
+              className="mono"
+              href={`${CELO_MAINNET_EXPLORER}/tx/${probeResult.txHash}`}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {probeResult.txHash}
+            </a>{" "}
+            (block {probeResult.blockNumber.toString()})
+          </p>
+        )}
+      </Card>
 
       {phase === "registering" && <Spinner label="Submitting registration transaction…" />}
 
