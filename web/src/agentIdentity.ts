@@ -300,6 +300,22 @@ export async function sendAttributionProbe(
   if (to.toLowerCase() === address.toLowerCase()) {
     throw new Error("Recipient must be a different wallet address than the sender");
   }
+  // MetaMask rejects ANY transaction carrying data to an account it manages
+  // ("External transactions to internal accounts cannot include data" —
+  // MetaMask treats its own accounts, not just the sender, as internal).
+  // Catch that case here with a clear message instead of an opaque wallet
+  // error. eth_accounts returns every account this provider exposes.
+  try {
+    const managed = (await provider.request({ method: "eth_accounts" })) as string[];
+    if (managed?.some((a) => typeof a === "string" && a.toLowerCase() === to.toLowerCase())) {
+      throw new Error(
+        "Recipient is an account managed by this wallet — MetaMask blocks data-carrying transactions to its own accounts. Use an external address (e.g. a fresh wallet or 0x000000000000000000000000000000000000dEaD)."
+      );
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes("MetaMask blocks")) throw err;
+    // eth_accounts unsupported/failed — proceed; the wallet will still gate.
+  }
   await ensureCeloMainnet();
 
   const walletClient = createWalletClient({

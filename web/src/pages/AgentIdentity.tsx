@@ -168,7 +168,7 @@ export default function AgentIdentity() {
           <input
             className="input mono"
             style={{ flex: 1 }}
-            placeholder="Recipient wallet address (0x…)"
+            placeholder="External recipient wallet (0x…) — not an account in this wallet"
             value={probeRecipient}
             onChange={(e) => setProbeRecipient(e.target.value)}
             disabled={probeBusy}
