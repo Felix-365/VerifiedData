@@ -10,6 +10,13 @@ import {
 } from "../agent/signer";
 import { useAgentKey } from "../agent/useAgentKey";
 import {
+  getTempAgentKey,
+  takeExpiredTempAgentKey,
+  clearTempAgentKey,
+  tempAgentKeyRemainingMs,
+  type TempAgentKey,
+} from "../agent/tempKey";
+import {
   decodePaymentRequired,
   decodeSettlement,
   createPaymentSignature,
@@ -17,7 +24,7 @@ import {
   type PaymentRequiredInfo,
   type SettlementInfo,
 } from "../x402/pay";
-import { Card, Badge, Spinner, ErrorBox, shortAddr, fmtUsdc } from "../components/ui";
+import { Card, Badge, Spinner, ErrorBox, shortAddr, fmtUsdc, MaskedSecret } from "../components/ui";
 
 type Phase =
   | { kind: "idle" }
@@ -27,6 +34,13 @@ type Phase =
   | { kind: "paying"; info: PaymentRequiredInfo }
   | { kind: "paid-data"; body: unknown; settlement: SettlementInfo | null; durationMs: number }
   | { kind: "error"; message: string };
+
+function formatCountdown(ms: number): string {
+  const total = Math.max(0, Math.ceil(ms / 1000));
+  const minutes = Math.floor(total / 60);
+  const seconds = total % 60;
+  return `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
 
 export default function Metric() {
   const { queryId } = useParams();
@@ -39,8 +53,16 @@ export default function Metric() {
   const agentKey = agentCreds.key;
   const [keyError, setKeyError] = useState<string | null>(null);
   const [evmKeyInput, setEvmKeyInput] = useState("");
+  const [showEvmKey, setShowEvmKey] = useState(false);
   const [rememberChoice, setRememberChoice] = useState(true);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  // Temporary in-memory credentials exported during registration on the
+  // Self Agent page. Never persisted — only offered for explicit saving.
+  const [tempCreds, setTempCreds] = useState<TempAgentKey | null>(null);
+  const [tempExpired, setTempExpired] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
+  const [tempBusy, setTempBusy] = useState(false);
+  const [tempError, setTempError] = useState<string | null>(null);
 
   useEffect(() => {
     endpoints
@@ -52,6 +74,66 @@ export default function Metric() {
       })
       .catch((err) => setCatalogueError(err instanceof Error ? err.message : "catalogue unavailable"));
   }, [id]);
+
+  // Offer the temporary registration key here only when it is still valid
+  // AND matches this customer's registered agent on the backend.
+  useEffect(() => {
+    const entry = getTempAgentKey();
+    if (!entry) {
+      if (takeExpiredTempAgentKey()) setTempExpired(true);
+      return;
+    }
+    let active = true;
+    endpoints
+      .agent()
+      .then(({ data }) => {
+        if (!active) return;
+        const agent = data.agent;
+        const matches =
+          agent !== null &&
+          agent.agentAddress.toLowerCase() === entry.agentAddress.toLowerCase() &&
+          agent.agentAddress.toLowerCase() === entry.key.address.toLowerCase();
+        if (matches) {
+          setTempCreds(entry);
+        } else {
+          clearTempAgentKey();
+        }
+      })
+      .catch(() => {
+        if (active) clearTempAgentKey();
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Countdown + expiry while the temporary key is being offered.
+  useEffect(() => {
+    if (!tempCreds) return;
+    const timer = setInterval(() => {
+      setNow(Date.now());
+      if (!getTempAgentKey()) {
+        setTempCreds(null);
+        if (takeExpiredTempAgentKey()) setTempExpired(true);
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [tempCreds]);
+
+  const saveTempCreds = async () => {
+    if (!tempCreds || tempBusy) return;
+    setTempBusy(true);
+    setTempError(null);
+    try {
+      await agentCreds.remember(tempCreds.key);
+      clearTempAgentKey();
+      setTempCreds(null);
+    } catch (err) {
+      setTempError(err instanceof Error ? err.message : "could not save agent credentials");
+    } finally {
+      setTempBusy(false);
+    }
+  };
 
   const onEvmKey = async () => {
     setKeyError(null);
@@ -172,6 +254,18 @@ export default function Metric() {
                 Forget
               </button>
             </div>
+            {agentKey.secretKeyHex && (
+              <div style={{ marginTop: 8 }}>
+                <span className="muted small">Private key — keep it secret:</span>
+                <MaskedSecret
+                  value={
+                    agentKey.keyType === "secp256k1"
+                      ? `0x${agentKey.secretKeyHex}`
+                      : agentKey.secretKeyHex
+                  }
+                />
+              </div>
+            )}
             {!agentCreds.persisted && (
               <div className="row" style={{ marginTop: 8 }}>
                 <label className="small" style={{ display: "flex", gap: 6, alignItems: "center" }}>
@@ -212,8 +306,33 @@ export default function Metric() {
                   placeholder="0x + 64 hex (EVM agent key)"
                   value={evmKeyInput}
                   onChange={(e) => setEvmKeyInput(e.target.value)}
-                  type="password"
+                  type={showEvmKey ? "text" : "password"}
+                  autoComplete="off"
                 />
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setShowEvmKey((v) => !v)}
+                  aria-label={showEvmKey ? "Hide private key" : "Show private key"}
+                  aria-pressed={showEvmKey}
+                  title={showEvmKey ? "Hide private key" : "Show private key"}
+                >
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                    <circle cx="12" cy="12" r="3" />
+                    {showEvmKey && <line x1="4" y1="4" x2="20" y2="20" />}
+                  </svg>
+                </button>
                 <button className="btn btn-sm" onClick={() => void onEvmKey()}>Use</button>
               </div>
               <p className="muted small" style={{ marginTop: 6 }}>
@@ -226,6 +345,55 @@ export default function Metric() {
         {agentCreds.error && <ErrorBox message={agentCreds.error} />}
         {keyError && <ErrorBox message={keyError} />}
       </Card>
+
+      {tempCreds && !agentCreds.key && (
+        <Card title="Agent credentials">
+          <p className="small" style={{ marginTop: 0 }}>
+            Your agent key from registration is still held in this tab's
+            memory — it has not been saved on this device. Save it now or it
+            will be discarded when the timer expires.
+          </p>
+          <dl className="kv">
+            <dt>Agent address</dt>
+            <dd className="mono small">{tempCreds.key.address}</dd>
+            <dt>Time remaining</dt>
+            <dd>{formatCountdown(tempAgentKeyRemainingMs(tempCreds, now))}</dd>
+          </dl>
+          <div className="row" style={{ marginTop: 12 }}>
+            <button
+              className="btn btn-primary btn-sm"
+              disabled={tempBusy}
+              onClick={() => void saveTempCreds()}
+            >
+              {tempBusy ? "Saving…" : "Save on this device"}
+            </button>
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                clearTempAgentKey();
+                setTempCreds(null);
+                setTempExpired(true);
+              }}
+            >
+              Discard
+            </button>
+          </div>
+          {tempError && <ErrorBox message={tempError} />}
+        </Card>
+      )}
+
+      {tempExpired && !tempCreds && !agentCreds.key && (
+        <Card title="Agent credentials">
+          <p className="small" style={{ marginTop: 0 }}>
+            The temporary agent credentials from registration have expired and
+            been cleared from memory. They cannot be recovered on this page —
+            return to the Self Agent page to export or restore credentials.
+          </p>
+          <Link className="btn btn-sm" to="/agent">
+            Go to Self Agent
+          </Link>
+        </Card>
+      )}
 
       <div className="row" style={{ marginBottom: 16 }}>
         <button

@@ -6,7 +6,7 @@ import {
   type AgentKeyRecovery,
   type Registration,
 } from "../api/client";
-import { Card, Badge, Spinner, ErrorBox, EmptyState, StatusBadge, fmtDate } from "../components/ui";
+import { Card, Badge, Spinner, ErrorBox, EmptyState, StatusBadge, fmtDate, MaskedSecret } from "../components/ui";
 import {
   createAgentKeyBackup,
   importEvmAgentKey,
@@ -14,6 +14,10 @@ import {
   type LoadedAgentKey,
 } from "../agent/signer";
 import { useAgentKey } from "../agent/useAgentKey";
+import {
+  clearTempAgentKey,
+  setTempAgentKey,
+} from "../agent/tempKey";
 import { ACTIVE_CELO_NETWORK } from "../networks";
 
 const POLL_MS = 5000;
@@ -92,6 +96,10 @@ export default function Agent() {
                 );
                 if (key.address.toLowerCase() === data.agent.agentAddress.toLowerCase()) {
                   setPendingKey(key);
+                  setTempAgentKey({
+                    key,
+                    agentAddress: data.agent.agentAddress,
+                  });
                 } else {
                   setError("exported key does not match the registered agent address — do not use these credentials");
                 }
@@ -118,6 +126,7 @@ export default function Agent() {
     setBusy(true);
     setError(null);
     setPendingKey(null);
+    clearTempAgentKey();
     try {
       const { data } = await endpoints.startRegistration({ mode: "linked" });
       setRegistration(data.registration);
@@ -137,6 +146,7 @@ export default function Agent() {
     try {
       await agentCreds.remember(pendingKey);
       setPendingKey(null);
+      clearTempAgentKey();
     } catch (err) {
       setError(err instanceof Error ? err.message : "could not save agent credentials");
     }
@@ -239,11 +249,29 @@ export default function Agent() {
             requests here — for linked EVM agents the exported key cannot be
             retrieved again after Self's export window closes.
           </p>
+          {pendingKey.secretKeyHex && (
+            <div style={{ margin: "4px 0 12px" }}>
+              <span className="muted small">Agent private key — keep it secret:</span>
+              <MaskedSecret
+                value={
+                  pendingKey.keyType === "secp256k1"
+                    ? `0x${pendingKey.secretKeyHex}`
+                    : pendingKey.secretKeyHex
+                }
+              />
+            </div>
+          )}
           <div className="row">
             <button className="btn btn-primary btn-sm" onClick={() => void savePendingKey()}>
               Save on this device
             </button>
-            <button className="btn btn-ghost btn-sm" onClick={() => setPendingKey(null)}>
+            <button
+              className="btn btn-ghost btn-sm"
+              onClick={() => {
+                clearTempAgentKey();
+                setPendingKey(null);
+              }}
+            >
               Discard (agent will be unusable)
             </button>
           </div>
@@ -382,6 +410,18 @@ function AgentKeyManagement({
         <p className="mono small muted" style={{ marginTop: 10 }}>
           signing as {localKey.address}
         </p>
+      )}
+      {keyForBackup?.secretKeyHex && (
+        <div style={{ marginTop: 10 }}>
+          <span className="muted small">Agent private key — keep it secret:</span>
+          <MaskedSecret
+            value={
+              keyForBackup.keyType === "secp256k1"
+                ? `0x${keyForBackup.secretKeyHex}`
+                : keyForBackup.secretKeyHex
+            }
+          />
+        </div>
       )}
       {creds.key && !localKey && (
         <p className="small" style={{ color: "var(--warn, #b45309)", marginTop: 10 }}>
